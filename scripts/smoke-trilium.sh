@@ -239,3 +239,48 @@ if result.get('isError'):
     raise SystemExit('workbench get_help_toc returned tool error: ' + json.dumps(result, ensure_ascii=False)[:1000])
 print('trilium smoke ok: composed /mcp/workbench tools/call succeeded')
 PY
+
+readonly_hdr="$(mktemp)"
+readonly_init="$(mktemp)"
+curl -sS -D "$readonly_hdr" -o "$readonly_init" \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'Content-Type: application/json' \
+  -X POST http://127.0.0.1:39110/mcp/notes-readonly \
+  -d '{"jsonrpc":"2.0","id":21,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"trilium-readonly-smoke","version":"0.1.0"}}}'
+readonly_session="$(awk 'tolower($1)=="mcp-session-id:" {print $2}' "$readonly_hdr" | tr -d '\r')"
+if [[ -z "$readonly_session" ]]; then
+  echo "notes-readonly initialize did not return mcp-session-id" >&2
+  cat "$readonly_init" >&2
+  exit 1
+fi
+curl -sS -o /dev/null \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'Content-Type: application/json' \
+  -H "mcp-session-id: $readonly_session" \
+  -X POST http://127.0.0.1:39110/mcp/notes-readonly \
+  -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+readonly_tools="$(mktemp)"
+curl -sS -o "$readonly_tools" \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'Content-Type: application/json' \
+  -H "mcp-session-id: $readonly_session" \
+  -X POST http://127.0.0.1:39110/mcp/notes-readonly \
+  -d '{"jsonrpc":"2.0","id":22,"method":"tools/list","params":{}}'
+python3 - "$readonly_tools" <<'PY'
+import json, sys
+raw = open(sys.argv[1], encoding='utf-8').read()
+if raw.startswith('event:'):
+    lines = [line[5:].strip() for line in raw.splitlines() if line.startswith('data:')]
+    payload = json.loads(lines[-1])
+else:
+    payload = json.loads(raw)
+if 'error' in payload:
+    raise SystemExit('notes-readonly tools/list returned JSON-RPC error: ' + json.dumps(payload['error'], ensure_ascii=False))
+names = sorted(tool.get('name','') for tool in payload.get('result',{}).get('tools',[]))
+for forbidden in ('notes-delete_note','notes-set_note_content','notes-edit_note_content','notes-rename_note','notes-delete_attribute','notes-move_note'):
+    if forbidden in names:
+        raise SystemExit('notes-readonly exposes destructive tool: ' + forbidden)
+if 'notes-get_help_toc' not in names or 'notes-search_notes' not in names:
+    raise SystemExit('notes-readonly missing expected read-only tools; got: ' + ','.join(names))
+print('trilium smoke ok: /mcp/notes-readonly exposes curated read-only trilium tools only')
+PY

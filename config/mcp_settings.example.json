@@ -70,6 +70,34 @@
           "resources": "all"
         }
       ]
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333333",
+      "name": "notes-readonly",
+      "description": "Read-only trilium exposure for safe public/client use.",
+      "servers": [
+        {
+          "name": "trilium",
+          "alias": "notes",
+          "tools": [
+            "search_notes",
+            "get_note",
+            "get_note_content",
+            "search_help",
+            "get_help_toc",
+            "get_attributes",
+            "get_attribute",
+            "get_attachment",
+            "get_attachment_content",
+            "get_child_notes",
+            "get_subtree",
+            "search_icons",
+            "load_skill"
+          ],
+          "prompts": "all",
+          "resources": "all"
+        }
+      ]
     }
   ],
   "systemConfig": {

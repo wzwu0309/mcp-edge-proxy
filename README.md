@@ -72,6 +72,7 @@ oauth restart smoke ok: refresh token survived MCPHub restart and refreshed toke
 - MCPHub 重启后 refresh token 仍可换取新 access token。
 - 真实 trilium upstream 已通过 static `Authorization` header 接入，`/mcp/trilium` 可 initialize/tools/list/tools/call。
 - `/mcp/workbench` 已验证能以 `trilium-` prefix 暴露并调用组合后的 trilium tools。
+- `/mcp/notes-readonly` 已验证 capability curation：只暴露 read-only trilium tools，不暴露 delete/edit/move/set 等写工具。
 - 另做过一次人工 hot-reload 验证：编辑 settings 中 group 成员后，新 session 的 tools/list 会按新 group 过滤；但 upstream 连接级变更仍建议重启。
 
 ## 启动交互式 pilot
@@ -95,6 +96,7 @@ npm start
 Dashboard:   http://127.0.0.1:39100/
 Demo group:  http://127.0.0.1:39100/mcp/demo
 Workbench:   http://127.0.0.1:39100/mcp/workbench
+Read-only:   http://127.0.0.1:39100/mcp/notes-readonly
 ```
 
 首次 dashboard 用户名通常是 `admin`，密码来自 `.env` 的 `ADMIN_PASSWORD` 或 MCPHub 启动日志。

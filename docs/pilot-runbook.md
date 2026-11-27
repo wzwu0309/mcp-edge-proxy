@@ -113,7 +113,8 @@ npm run smoke:trilium
 - `tools/list` 返回 23 个 trilium tools；
 - read-only `get_help_toc` tools/call 成功；
 - `/mcp/workbench` 能作为 composed group 暴露 `trilium-` 前缀工具；
-- composed `/mcp/workbench` 中调用 `trilium-get_help_toc` 成功。
+- composed `/mcp/workbench` 中调用 `trilium-get_help_toc` 成功；
+- `/mcp/notes-readonly` 只暴露 curated read-only trilium tools，未暴露 `delete/edit/move/set` 等写工具。
 
 注意：`smoke-trilium.sh` 为了隔离验证 upstream，会在临时 settings 中关闭 MCPHub bearer auth；这不代表公网部署应该关闭认证。client-facing OAuth 已由 `npm run smoke:oauth` 独立验证。
 
@@ -133,6 +134,28 @@ npm run smoke:trilium
 1. **upstream OAuth**：让 MCPHub 作为 OAuth client 走现有 gateway 的 DCR/authorize/token/refresh。需要真实联调。
 2. **loopback trusted adapter**：修改现有 gateway，增加明确的 loopback-only/no-auth/trusted-edge mount。MCPHub 是唯一公网 OAuth authority。这是更简单的长期方向，但需要改 gateway。
 3. **static token**：不推荐，除非现有 gateway 专门引入受控长期 service credential。
+
+
+## 3.1 对外暴露面建议
+
+trilium 的完整 tool surface 包含写和删除能力，例如 `delete_note`、`edit_note_content`、`move_note`。在公网暴露前，不建议默认把完整 `workbench` 直接给通用聊天客户端。当前模板增加了 `notes-readonly` group，用 alias `notes` 暴露只读能力：
+
+```text
+/mcp/notes-readonly
+```
+
+已验证其中不包含：
+
+```text
+notes-delete_note
+notes-set_note_content
+notes-edit_note_content
+notes-rename_note
+notes-delete_attribute
+notes-move_note
+```
+
+如果未来需要写操作，建议单独建立 explicit-write group，并按业务场景挑选最小工具集，而不是暴露 `tools: "all"`。
 
 ## 4. SSRF / loopback
 
