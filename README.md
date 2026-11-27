@@ -37,6 +37,10 @@ MCPHub -> upstream    使用服务端预先配置的 upstream credential
 - `scripts/smoke-oauth.sh` / `scripts/oauth-flow-client.mjs` — 本地完整 OAuth flow smoke test。
 - `scripts/smoke-trilium.sh` — 真实 trilium upstream 与 `/mcp/workbench` composition smoke test。
 - `docs/pilot-runbook.md` — pilot 操作手册与验证清单。
+- `docs/design-mcp-edge-proxy.md` — 设计决策脉络与目标架构。
+- `docs/research-mcp-proxy-projects.md` — 同类开源项目调研。
+- `docs/evaluation-mcphub-adaptation.md` — MCPHub 适配评估。
+- `docs/README.md` — 文档索引与阅读顺序。
 
 ## 快速验证
 
