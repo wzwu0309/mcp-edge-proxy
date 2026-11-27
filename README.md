@@ -35,6 +35,7 @@ MCPHub -> upstream    使用服务端预先配置的 upstream credential
 - `scripts/demo-upstreams.js` — 两个最小 streamable-HTTP MCP demo upstream。
 - `scripts/smoke-local.sh` — 本地 composition smoke test。
 - `scripts/smoke-oauth.sh` / `scripts/oauth-flow-client.mjs` — 本地完整 OAuth flow smoke test。
+- `scripts/smoke-trilium.sh` — 真实 trilium upstream 与 `/mcp/workbench` composition smoke test。
 - `docs/pilot-runbook.md` — pilot 操作手册与验证清单。
 
 ## 快速验证
@@ -45,6 +46,9 @@ MCPHub -> upstream    使用服务端预先配置的 upstream credential
 npm install --registry=https://registry.npmmirror.com
 npm run smoke
 npm run smoke:oauth
+
+# 填好 .env 里的 TRILIUM_ETAPI_TOKEN 后：
+npm run smoke:trilium
 ```
 
 预期输出类似：
@@ -66,6 +70,8 @@ oauth restart smoke ok: refresh token survived MCPHub restart and refreshed toke
 - 配置里的 static upstream header 会注入上游；
 - downstream bearer token 没有默认透传到 upstream。
 - MCPHub 重启后 refresh token 仍可换取新 access token。
+- 真实 trilium upstream 已通过 static `Authorization` header 接入，`/mcp/trilium` 可 initialize/tools/list/tools/call。
+- `/mcp/workbench` 已验证能以 `trilium-` prefix 暴露并调用组合后的 trilium tools。
 - 另做过一次人工 hot-reload 验证：编辑 settings 中 group 成员后，新 session 的 tools/list 会按新 group 过滤；但 upstream 连接级变更仍建议重启。
 
 ## 启动交互式 pilot
@@ -112,5 +118,5 @@ TRILIUM_ETAPI_TOKEN=...
 ## 重要限制
 
 - 本地 upstream 默认会被 MCPHub SSRF guard 阻断；配置里已显式允许 `127.0.0.0/8` 和 `::1/128`。
-- 这只是 local pilot。Cloudflare public hostname、真实 trilium、DSH upstream OAuth/loopback trust、ChatGPT Web connector 还没有端到端验证。
+- 这只是 local pilot。真实 trilium 已验证；Cloudflare public hostname、DSH upstream OAuth/loopback trust、ChatGPT Web connector 还没有端到端验证。
 - MCPHub 是完整 control plane，不是 thin adapter。是否长期采用要依据 pilot 结果决定。

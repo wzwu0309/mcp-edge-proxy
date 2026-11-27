@@ -6,7 +6,7 @@
 ## 1. Pilot 要回答的问题
 
 1. MCPHub 是否能稳定连接本地 streamable-HTTP MCP upstream。
-2. trilium 是否能通过 static `Authorization` header 接入。
+2. trilium 是否能通过 static `Authorization` header 接入。已验证：是。
 3. 现有 DSH gateway `/mcp` 是否能作为 upstream 接入。
 4. 组合 group 是否能作为普通 MCP server 被 ChatGPT Web 使用。
 5. MCPHub OAuth 的 DCR + PKCE + consent + refresh token 是否和 ChatGPT Web 兼容。
@@ -51,7 +51,7 @@ notes-echo_beta
 - MCPHub 重启后 refresh token 仍能换新 access token，且新 token 能 initialize MCP。
 - 人工 hot-reload 验证：编辑 settings 中 group 成员后，新 session 的 tools/list 按新配置过滤。
 
-这验证的是 local composition + local OAuth flow，不验证真实 trilium/DSH/ChatGPT Web。
+这验证的是 local composition + local OAuth flow；真实 trilium 验证见下文，DSH 和 ChatGPT Web 仍未验证。
 
 ## 3. 配置模型
 
@@ -100,6 +100,22 @@ cp config/mcp_settings.example.json data/mcp_settings.json
    ```
 2. 在 `data/mcp_settings.json` 把 `trilium.enabled` 改为 `true`。
 3. 重启 MCPHub。不要把连接级热更新当作已验证能力。
+
+已执行验证：
+
+```bash
+npm run smoke:trilium
+```
+
+验证结果：
+
+- `/mcp/trilium` initialize 成功；
+- `tools/list` 返回 23 个 trilium tools；
+- read-only `get_help_toc` tools/call 成功；
+- `/mcp/workbench` 能作为 composed group 暴露 `trilium-` 前缀工具；
+- composed `/mcp/workbench` 中调用 `trilium-get_help_toc` 成功。
+
+注意：`smoke-trilium.sh` 为了隔离验证 upstream，会在临时 settings 中关闭 MCPHub bearer auth；这不代表公网部署应该关闭认证。client-facing OAuth 已由 `npm run smoke:oauth` 独立验证。
 
 ### DSH upstream
 
@@ -208,11 +224,11 @@ INSTALL_BASE_URL=https://hub.example.com
 
 建议 adopt MCPHub 的条件：
 
-- trilium upstream 可稳定调用；
-- DSH upstream 至少有一种可接受集成方式；
-- ChatGPT Web OAuth + tools/list + tools/call 真实通过；
-- refresh/restart 可接受；
-- secret 存储和 dashboard 运维可接受；
+- trilium upstream 可稳定调用：已完成本地验证。
+- DSH upstream 至少有一种可接受集成方式。
+- ChatGPT Web OAuth + tools/list + tools/call 真实通过。
+- refresh/restart 可接受。
+- secret 存储和 dashboard 运维可接受。
 - 独立 hostname topology 可接受。
 
 任一关键项失败，则回到自研 minimum viable composer，并复用 MCPHub 的 group/config 语义。
