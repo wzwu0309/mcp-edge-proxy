@@ -1,17 +1,13 @@
 # MCP Edge Proxy 文档索引
 
-本目录集中保存 MCP edge proxy / MCPHub pilot 的设计、调研、评估和操作文档。前三份文档最初在 `chatgpt-web-local-runtime` 中起草，已随 pilot 迁移到本仓库。
+## 部署指南
 
-## 推荐阅读顺序
+- [Cloudflare 配置](cloudflare/zh-CN/cloudflare.md)（[English](cloudflare/en/cloudflare.md)）— Worker + Workers KV + Quick Tunnel 的一次性控制台配置，以及公网部署的启动、验证与排错。
 
-1. [`design-mcp-edge-proxy.md`](design-mcp-edge-proxy.md) — 问题背景、目标架构、passthrough/composed exposure 语义、替代/迁移决策脉络。
-2. [`research-mcp-proxy-projects.md`](research-mcp-proxy-projects.md) — GitHub 上 MCP proxy/gateway/composer 开源项目调研，说明为什么选择 MCPHub 做 pilot。
-3. [`evaluation-mcphub-adaptation.md`](evaluation-mcphub-adaptation.md) — MCPHub 能力、限制、部署边界和本地验证结论。
-4. [`pilot-runbook.md`](pilot-runbook.md) — 当前仓库的实际操作手册、smoke test 和后续 adoption gate。
+## 运维与配置
 
-## 当前有效性
+- [路由、工具筛选与运维指南](routing-and-operations.md) — 路由模型、上游接入与凭据隔离、能力裁剪、运行时行为边界、Named Tunnel 演进与公网验证清单。
 
-- 设计/调研/评估文档保留决策脉络，部分早期表述反映当时尚未验证的边界。
-- 最新可重复验证结果以 [`pilot-runbook.md`](pilot-runbook.md) 和 `scripts/smoke-*.sh` 为准。
-- 已本地验证：MCPHub composition、OAuth、refresh/restart、真实 trilium upstream、`notes-readonly` capability curation。
-- 未验证：DSH upstream integration、Cloudflare public hostname、真实 ChatGPT Web OAuth connector。
+## 架构与调研
+
+- [架构选型与调研摘要](architecture-and-notes.md) — 架构定位、passthrough/composed 暴露语义、开源 MCP proxy/gateway 选型对比与架构权衡。

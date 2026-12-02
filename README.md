@@ -1,128 +1,144 @@
-# MCP Edge Proxy Pilot
+# MCP Edge Proxy
 
-这个目录是 MCPHub adopt/pilot 的隔离实验区，目标是验证：
-
-> 是否可以用 MCPHub 作为新的公网 MCP edge/composition plane，把多个本地 MCP server 的部分能力组合成 OAuth-protected MCP endpoint。
-
-当前不是生产实现，也不改变现有 `chatgpt-web-local-runtime` 的部署。
-
-## 目标拓扑
+在 [MCPHub](https://github.com/samanhappy/MCPHub) 外面套一层部署工具，用**一条命令**把本机的 MCP 能力以 OAuth 保护、工具级筛选的稳定公网端点暴露给 ChatGPT Web 等 MCP 客户端。
 
 ```text
-ChatGPT / Gemini / MCP client
-  -> https://<mcphub-public-host>/mcp/<group>
-  -> Cloudflare Tunnel 或 Worker
-  -> 本地 MCPHub :39100
-       ├─ trilium  -> http://127.0.0.1:37840/mcp
-       ├─ dsh      -> http://127.0.0.1:8766/mcp
-       └─ other local MCP servers
+MCP client（如 ChatGPT Web）
+  -> https://<your-worker>.workers.dev/mcp/<group>   ← 稳定公网入口（Cloudflare Worker 反代）
+  -> Quick Tunnel（临时地址轮换，对客户端不可见）
+  -> 本机 MCPHub :39100                               ← OAuth、路由、能力组合
+       └─ 本机 MCP servers（例如 Trilium 笔记、其他本地工具）
+             -> http://127.0.0.1:<port>/mcp
 ```
 
-认证分两层：
+## 这个项目是什么
+
+MCPHub 本身是一个完整的 MCP 聚合 control plane。本仓库把锁定版本的 `@samanhappy/mcphub` npm 发行包当作依赖部署（不 vendor 上游源码），并补上裸 MCPHub 没有解决的"如何稳定地暴露到公网"这一层：
+
+- **`start.sh` 一键部署**：自动初始化配置 → 建立 Quick Tunnel → 把 tunnel 地址注册到 Cloudflare Worker → 启动 MCPHub。客户端始终只访问稳定的 Worker 域名，感知不到底层 tunnel 地址轮换。
+- **零手工密钥**：首次运行自动生成 MCPHub 管理员密码（`ADMIN_PASSWORD`），种子化所有配置文件，并明确告诉你还有哪些值需要手工填。
+- **凭据边界清晰**：Cloudflare 注册密钥（`ADMIN_SECRET`）只被注册脚本读取，不进入 MCPHub 进程环境；upstream 真实凭据只存在本机 `.env`，客户端永远看不到。
+
+## 能做什么
+
+- **多上游聚合**：多个本机 MCP server 挂进 MCPHub，按 group 组合暴露为 `/mcp/<group>` 端点，每个端点是一个独立的 MCP 服务。
+- **工具级筛选（curation）**：group 可以只暴露 upstream 的部分工具。以 Trilium 笔记为例，`notes-readonly` 端点只暴露读/查类工具，写/删工具对客户端完全不可见。
+- **标准 OAuth**：客户端走标准 OAuth（DCR + PKCE + refresh token），ChatGPT Web 等 MCP 客户端可直接接入；upstream 凭据由服务端持有，不下发。
+- **稳定公网入口**：Worker 门面 + Quick Tunnel，客户端只认 Worker 域名。
+
+## 快速开始
+
+要求：Node.js >= 22，Cloudflare 账号，cloudflared。
+
+**1. 安装**
+
+```bash
+npm ci --prefix mcphub
+# 如需国内镜像：npm ci --prefix mcphub --registry=https://registry.npmmirror.com
+```
+
+**2. Cloudflare 一次性配置**（约 10 分钟，全在控制台点选）
+
+按 [docs/cloudflare/zh-CN/cloudflare.md](docs/cloudflare/zh-CN/cloudflare.md) 创建 Worker `mcphub`、独立 KV namespace 和 `ADMIN_SECRET`（你自己用 `openssl rand -hex 32` 生成的随机口令，不是 Cloudflare API Token；生成后先复制留存，下一步要用）。
+
+**3. 启动**
+
+```bash
+bash start.sh
+```
+
+首次运行会自动种子化配置、生成管理员密码，然后告诉你还需要填什么——把 `WORKER_PUBLIC_URL` 和 `ADMIN_SECRET` 填进 `cloudflare/worker/.env`、把 `INSTALL_BASE_URL` 填进 `mcphub/.env`，再跑一次即可。启动成功后会打印 connector 速查表：
 
 ```text
-client -> MCPHub      使用 MCPHub OAuth
-MCPHub -> upstream    使用服务端预先配置的 upstream credential
+=== ChatGPT connector cheat sheet ===
+connector URL: https://mcphub.<subdomain>.workers.dev/mcp/notes-readonly
+OAuth login:   username 'admin', password = ADMIN_PASSWORD in mcphub/.env
 ```
 
-客户端不应持有 trilium/DSH 等 upstream 凭据。
+**4. 在 MCP 客户端中配置 connector**：填入上面的 URL，浏览器跳转后用 `admin` + `.env` 里的密码授权一次，之后靠 refresh token 自动续期。
 
-## 当前目录内容
+## 如何配置路由与工具筛选
 
-- `config/mcp_settings.example.json` — MCPHub 配置模板，不含真实 secret。
-- `.env.example` — 环境变量模板。
-- `scripts/start-mcphub.sh` — 启动本地 MCPHub。
-- `scripts/demo-upstreams.js` — 两个最小 streamable-HTTP MCP demo upstream。
-- `scripts/smoke-local.sh` — 本地 composition smoke test。
-- `scripts/smoke-oauth.sh` / `scripts/oauth-flow-client.mjs` — 本地完整 OAuth flow smoke test。
-- `scripts/smoke-trilium.sh` — 真实 trilium upstream 与 `/mcp/workbench` composition smoke test。
-- `docs/pilot-runbook.md` — pilot 操作手册与验证清单。
-- `docs/design-mcp-edge-proxy.md` — 设计决策脉络与目标架构。
-- `docs/research-mcp-proxy-projects.md` — 同类开源项目调研。
-- `docs/evaluation-mcphub-adaptation.md` — MCPHub 适配评估。
-- `docs/README.md` — 文档索引与阅读顺序。
+MCPHub 的路由由两层配置决定：先把本机 MCP 服务注册进 `mcpServers`，再在 `groups` 中按场景组合和筛选，对外自动映射到 `/mcp/<group>`（也支持 `/mcp/<server>` 单上游直连）。
 
-## 快速验证
-
-要求：Node.js >= 22。
-
-```bash
-npm install --registry=https://registry.npmmirror.com
-npm run smoke
-npm run smoke:oauth
-
-# 填好 .env 里的 TRILIUM_ETAPI_TOKEN 后：
-npm run smoke:trilium
-```
-
-预期输出类似：
-
-```text
-smoke ok: /mcp/demo initialize + tools/list returned demo-alpha-echo_alpha, notes-echo_beta
-smoke ok: OAuth authorization-server metadata exposes authorization/token/registration endpoints
-oauth smoke ok: DCR + PKCE authorization code + bearer MCP initialize/tools/call + refresh token
-oauth restart smoke ok: refresh token survived MCPHub restart and refreshed token can initialize MCP
-```
-
-这表示：
-
-- MCPHub 能连接本地 streamable-HTTP upstream；
-- `/mcp/demo` 能作为普通 MCP endpoint initialize；
-- group composition 生效；
-- OAuth metadata、DCR、PKCE authorization code、token exchange、refresh token 都可用；
-- OAuth bearer token 能完成 MCP initialize/tools/list/tools/call；
-- 配置里的 static upstream header 会注入上游；
-- downstream bearer token 没有默认透传到 upstream。
-- MCPHub 重启后 refresh token 仍可换取新 access token。
-- 真实 trilium upstream 已通过 static `Authorization` header 接入，`/mcp/trilium` 可 initialize/tools/list/tools/call。
-- `/mcp/workbench` 已验证能以 `trilium-` prefix 暴露并调用组合后的 trilium tools。
-- `/mcp/notes-readonly` 已验证 capability curation：只暴露 read-only trilium tools，不暴露 delete/edit/move/set 等写工具。
-- 另做过一次人工 hot-reload 验证：编辑 settings 中 group 成员后，新 session 的 tools/list 会按新 group 过滤；但 upstream 连接级变更仍建议重启。
-
-## 启动交互式 pilot
-
-先启动 demo upstream：
-
-```bash
-npm run upstreams
-```
-
-另开一个终端：
-
-```bash
-cp .env.example .env
-npm start
-```
-
-默认地址：
-
-```text
-Dashboard:   http://127.0.0.1:39100/
-Demo group:  http://127.0.0.1:39100/mcp/demo
-Workbench:   http://127.0.0.1:39100/mcp/workbench
-Read-only:   http://127.0.0.1:39100/mcp/notes-readonly
-```
-
-首次 dashboard 用户名通常是 `admin`，密码来自 `.env` 的 `ADMIN_PASSWORD` 或 MCPHub 启动日志。
-
-## 安全边界
-
-`data/mcp_settings.json` 是运行时文件，已被 `.gitignore` 排除。不要提交它，因为 MCPHub 可能把 OAuth client/token/upstream token 持久化进去。
-
-真实 secret 放在 `.env`，例如：
-
-```bash
-TRILIUM_ETAPI_TOKEN=...
-```
-
-配置中只保留引用：
+可以直接登录 Dashboard（`http://127.0.0.1:39100/` 或你的 Worker 域名）可视化配置，也可以编辑运行时配置文件 `mcphub/data/mcp_settings.json`（首次启动自动从 [mcphub/config/mcp_settings.example.json](mcphub/config/mcp_settings.example.json) 复制）。以 Trilium 笔记为例：
 
 ```json
-"Authorization": "Bearer ${TRILIUM_ETAPI_TOKEN}"
+{
+  "mcpServers": {
+    "trilium": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:37840/mcp",
+      "enabled": true,
+      "headers": {
+        "Authorization": "Bearer ${TRILIUM_ETAPI_TOKEN}"
+      }
+    }
+  },
+  "groups": [
+    {
+      "name": "notes-readonly",
+      "servers": [
+        {
+          "name": "trilium",
+          "alias": "notes",
+          "tools": ["search_notes", "get_note", "get_note_content"]
+        }
+      ]
+    }
+  ]
+}
 ```
 
-## 重要限制
+- **凭据注入**：upstream 的 token 写在 `mcphub/.env`，配置里用 `${ENV_VAR}` 引用，不会下发给客户端。
+- **命名空间前缀**：group 成员设置 `alias` 后，对外工具名变为 `<alias>-<tool>`（如 `notes-search_notes`），未设 `alias` 时使用 `<server>-<tool>`。
+- **工具白名单**：`tools` 填数组只暴露指定工具，填 `"all"` 暴露全部工具；公网端点建议只读优先，写工具单独建组显式挑选。
+- **生效方式**：调整 group 成员后，新建立的 MCP session 会按新配置过滤；新增或启停 upstream 等连接级改动需重启 MCPHub。
 
-- 本地 upstream 默认会被 MCPHub SSRF guard 阻断；配置里已显式允许 `127.0.0.0/8` 和 `::1/128`。
-- 这只是 local pilot。真实 trilium 已验证；Cloudflare public hostname、DSH upstream OAuth/loopback trust、ChatGPT Web connector 还没有端到端验证。
-- MCPHub 是完整 control plane，不是 thin adapter。是否长期采用要依据 pilot 结果决定。
+## 本地开发
+
+```bash
+npm run start:local   # 只起本机 MCPHub，无公网暴露（自带初始化）
+```
+
+Dashboard 在 `http://127.0.0.1:39100/`（用户名 `admin`，密码见 `mcphub/.env` 的 `ADMIN_PASSWORD`）。
+
+## 目录结构
+
+```text
+start.sh                  ← 项目入口：一键公网部署
+scripts/init-env.sh       ← 内部初始化（种子化配置、生成密钥，入口脚本自动调用）
+mcphub/                   ← MCPHub 本机部署：锁定的 npm 依赖、配置模板、启动脚本
+cloudflare/worker/        ← Worker 代码与部署说明（独立部署，不随本机进程）
+docs/                     ← 部署指南、设计与调研文档
+```
+
+## 凭据模型速览
+
+| 凭据 | 用途 | 来源 |
+|---|---|---|
+| `ADMIN_PASSWORD` | MCPHub dashboard / OAuth 浏览器登录 | **首次运行自动生成**进 `mcphub/.env` |
+| `ADMIN_SECRET` | 鉴权 Worker 的 `PUT /_upstream` 注册接口 | 你自己用 `openssl rand -hex 32` 生成，同时填入 Cloudflare Worker Secret 与 `cloudflare/worker/.env` |
+| `TRILIUM_ETAPI_TOKEN` 等 | upstream 凭据，服务端持有 | 手工填入 `mcphub/.env`，配置中以 `${VAR}` 引用 |
+
+细节见 [cloudflare/worker/README.md](cloudflare/worker/README.md)。
+
+## 安全边界与实践经验
+
+- `mcphub/data/mcp_settings.json` 是运行时文件（MCPHub 会把 OAuth client/token 回写进去），已 gitignore，**不要提交**。
+- 两个 `.env` 刻意分离，不要合并：`mcphub/.env` 由 MCPHub 进程读取；`cloudflare/worker/.env` 只被 `start.sh` 以不导出方式读取。
+- **SSRF / loopback**：MCPHub 默认阻断回环地址 upstream，模板已通过 `systemConfig.network.allowedCidrs` 显式放行 `127.0.0.0/8` 与 `::1/128`；不要扩大成任意内网或全网放行。
+- **最小权限暴露**：公网端点默认建议通过 `tools` 白名单只暴露只读工具（模板中 `notes-readonly` 以 Trilium 为例仅开放读/查工具、剔除写/删工具）；写操作建议单独建组按需开放，避免直接 `tools: "all"`。
+- **OAuth 行为**：标准 DCR + PKCE + refresh token 可直接用于 ChatGPT Web 等 MCP 客户端；MCPHub 重启后 refresh token 仍可正常换取新 token；客户端的 bearer token 不会默认透传给 upstream。
+- **热更新边界**：调整 `groups` 成员后，新建立的 MCP session 会按新配置生效；但新增、修改或启停 upstream 等连接级改动需重启 MCPHub。
+- **`INSTALL_BASE_URL` 覆盖陷阱**：运行时 `mcp_settings.json` 中的 `systemConfig.install.baseUrl` 优先级高于环境变量 `INSTALL_BASE_URL`；如 OAuth metadata 里的 `issuer` 地址异常，先检查 settings 中是否写入了旧值（模板中已默认省略该字段）。
+- **`ADMIN_PASSWORD` 仅首次建库生效**：只在首次初始化空用户库时生效一次，后续修改 `.env` 不会覆盖已有密码，需在 Dashboard 内修改。
+- **Quick Tunnel 限制与演进建议**：Quick Tunnel 官方不支持 SSE，且可能受出口限流或本机代理干扰；如客户端需要 SSE 或更高稳定性，建议长期换用 Cloudflare Named Tunnel（独立固定域名，可省去 Worker 反代与 `/_upstream` 注册）。
+
+## 文档索引
+
+- [docs/README.md](docs/README.md) — 文档索引
+- [docs/cloudflare/zh-CN/cloudflare.md](docs/cloudflare/zh-CN/cloudflare.md) — Cloudflare 配置指南（[English](docs/cloudflare/en/cloudflare.md)）
+- [docs/routing-and-operations.md](docs/routing-and-operations.md) — 路由、工具筛选与运维指南
+- [docs/architecture-and-notes.md](docs/architecture-and-notes.md) — 架构选型与调研摘要
+- [cloudflare/worker/README.md](cloudflare/worker/README.md) — Worker 部署说明与凭据模型细节

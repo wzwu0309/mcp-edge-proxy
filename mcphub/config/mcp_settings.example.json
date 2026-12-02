@@ -1,20 +1,5 @@
 {
   "mcpServers": {
-    "demo-alpha": {
-      "type": "streamable-http",
-      "url": "http://127.0.0.1:39101/mcp",
-      "enabled": true,
-      "owner": "admin",
-      "headers": {
-        "X-Upstream-Test": "alpha-static"
-      }
-    },
-    "demo-beta": {
-      "type": "streamable-http",
-      "url": "http://127.0.0.1:39102/mcp",
-      "enabled": true,
-      "owner": "admin"
-    },
     "trilium": {
       "type": "streamable-http",
       "url": "http://127.0.0.1:37840/mcp",
@@ -23,58 +8,13 @@
       "headers": {
         "Authorization": "Bearer ${TRILIUM_ETAPI_TOKEN}"
       }
-    },
-    "dsh": {
-      "type": "streamable-http",
-      "url": "http://127.0.0.1:8766/mcp",
-      "enabled": false,
-      "owner": "admin"
     }
   },
   "groups": [
     {
-      "id": "11111111-1111-4111-8111-111111111111",
-      "name": "demo",
-      "description": "Local composition smoke-test group backed only by demo upstreams.",
-      "servers": [
-        {
-          "name": "demo-alpha",
-          "tools": "all",
-          "prompts": "all",
-          "resources": "all"
-        },
-        {
-          "name": "demo-beta",
-          "alias": "notes",
-          "tools": "all",
-          "prompts": "all",
-          "resources": "all"
-        }
-      ]
-    },
-    {
-      "id": "22222222-2222-4222-8222-222222222222",
-      "name": "workbench",
-      "description": "Target composed exposure for real upstreams once trilium/dsh are enabled.",
-      "servers": [
-        {
-          "name": "trilium",
-          "tools": "all",
-          "prompts": "all",
-          "resources": "all"
-        },
-        {
-          "name": "dsh",
-          "tools": "all",
-          "prompts": "all",
-          "resources": "all"
-        }
-      ]
-    },
-    {
       "id": "33333333-3333-4333-8333-333333333333",
       "name": "notes-readonly",
-      "description": "Read-only trilium exposure for safe public/client use.",
+      "description": "Example read-only group exposing a curated subset of tools (using Trilium as an example upstream).",
       "servers": [
         {
           "name": "trilium",
@@ -113,7 +53,6 @@
       "enableGroupNameRoute": true
     },
     "install": {
-      "baseUrl": "http://127.0.0.1:39100",
       "npmRegistry": "https://registry.npmmirror.com"
     },
     "oauthServer": {
