@@ -34,7 +34,7 @@ mcpServers（怎么连 upstream、用什么凭据）
 ## 3. 工具筛选与命名空间（Capability Curation）
 
 - **命名空间前缀**：group 成员设置 `alias` 后，对外工具名变为 `<alias>-<tool>`（如 `notes-search_notes`）；未设 `alias` 时使用 `<server>-<tool>`。
-- **`preserveToolNames: true`**：单上游 group 可保留工具原名，不加前缀。
+- **`preserveToolNames: true`**：该字段属于 **group 的单个 server 条目**（`servers[].preserveToolNames`），不是 group 顶层字段。置为 `true` 时剥掉 `<server>-` 前缀、对外保留上游工具原名（仅建议单上游 group 使用，多上游易撞名）。
 - **`tools` 白名单 vs `"all"`**：`tools` 填显式数组只暴露指定工具——这是**快照**，上游以后新增的工具不会自动暴露；填 `"all"` 则暴露全部。`prompts`、`resources` 同理。
 - **最小权限原则**：公网端点建议只读优先。以 Trilium 为例，模板中的 `notes-readonly` group 用 alias `notes` 只放行读/查工具（`search_notes`、`get_note`、`get_note_content` 等），剔除 `delete_note`、`edit_note_content`、`set_note_content`、`move_note` 等写/删工具；写能力应单独建组按需挑选，不要直接 `tools: "all"`。
 
