@@ -57,6 +57,22 @@ OAuth login:   username 'admin', password = ADMIN_PASSWORD in mcphub/.env
 
 **4. 在 MCP 客户端中配置 connector**：填入上面的 URL，浏览器跳转后用 `admin` + `.env` 里的密码授权一次，之后靠 refresh token 自动续期。
 
+## `bash start.sh` 启动的服务与端口
+
+每次运行依次完成以下步骤（幂等，可安全重跑）：
+
+| 组件 | 监听 | 说明 |
+|---|---|---|
+| cloudflared quick tunnel | 无本地监听（纯出站连接） | 把 `*.trycloudflare.com` 公网地址转发到 `127.0.0.1:39100`；每次启动轮换新地址，带 3 次退避重试应对出口限流；重跑只替换指向同一端口的旧 tunnel，不影响其他 cloudflared 进程 |
+| MCPHub | `127.0.0.1:39100` | 核心服务：Dashboard、OAuth authorization server、`/mcp/<group>` 端点都在这里；前台运行（Ctrl-C 停止 MCPHub，tunnel 留在后台） |
+
+中间一步不监听端口：`PUT /_upstream` 把新 tunnel 地址注册到 Cloudflare Worker（需 `cloudflare/worker/.env` 配好 `WORKER_PUBLIC_URL` + `ADMIN_SECRET`），客户端始终访问固定的 Worker 公网 origin。
+
+- 端口可用环境变量 `PORT` 覆盖（默认 `39100`）。
+- 日志：`logs/cloudflared-public.log`（每次启动截断）。
+- 停止后台 tunnel：`pkill -f 'cloudflared.*--url http://127.0.0.1:39100'`（端口改动时同步替换）。
+- `npm run start:local` 只启动 MCPHub 本身，不建 tunnel、不注册 Worker。
+
 ## 如何配置路由与工具筛选
 
 MCPHub 的路由由两层配置决定：先把本机 MCP 服务注册进 `mcpServers`，再在 `groups` 中按场景组合和筛选，对外自动映射到 `/mcp/<group>`（也支持 `/mcp/<server>` 单上游直连）。
