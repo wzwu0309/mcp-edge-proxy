@@ -13,7 +13,7 @@ MCP client（如 ChatGPT Web）
 ```
 
 - **核心控制面是锁定版本的 `@samanhappy/mcphub` npm 发行包**——不 vendor、不 fork、不构建上游源码，升级路径是改 `mcphub/package.json` 中的版本号后重新 `npm ci`。
-- **本仓库只做薄部署封装**：Cloudflare Worker + Quick Tunnel 提供稳定公网入口（解决 tunnel 地址轮换对客户端不可见的问题）、`start.sh` 一键初始化与部署、三层凭据隔离（`ADMIN_SECRET` / `ADMIN_PASSWORD` / upstream token）。
+- **本仓库只做薄部署封装**：Cloudflare Worker + Quick Tunnel 提供稳定公网入口（解决 tunnel 地址轮换对客户端不可见的问题）、`start.mjs` 一键初始化与部署、三层凭据隔离（`ADMIN_SECRET` / `ADMIN_PASSWORD` / upstream token）。
 - 选择这个形态的原因：MCPHub 已经把"多 upstream 聚合 + capability 裁剪 + 内置 OAuth authorization server（DCR + PKCE + refresh token）"做成了成熟产品语义，自研 composer 的工程量远高于接入成本；缺的那块只是"稳定公网暴露"，恰好是薄封装能补上的。
 
 ## 2. 两种暴露语义

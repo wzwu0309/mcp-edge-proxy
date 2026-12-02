@@ -5,8 +5,8 @@
   "type": "module",
   "description": "Expose local MCP servers via MCPHub and Cloudflare Worker with OAuth",
   "scripts": {
-    "start": "bash start.sh",
-    "start:local": "bash scripts/init-env.sh >/dev/null && npm --prefix mcphub start"
+    "start": "node start.mjs",
+    "start:local": "node start.mjs --local"
   },
   "engines": {
     "node": ">=22.0.0"

@@ -15,7 +15,7 @@ MCP client（如 ChatGPT Web）
 
 MCPHub 本身是一个完整的 MCP 聚合 control plane。本仓库把锁定版本的 `@samanhappy/mcphub` npm 发行包当作依赖部署（不 vendor 上游源码），并补上裸 MCPHub 没有解决的"如何稳定地暴露到公网"这一层：
 
-- **`start.sh` 一键部署**：自动初始化配置 → 建立 Quick Tunnel → 把 tunnel 地址注册到 Cloudflare Worker → 启动 MCPHub。客户端始终只访问稳定的 Worker 域名，感知不到底层 tunnel 地址轮换。
+- **`start.mjs` 一键部署**：自动初始化配置 → 建立 Quick Tunnel → 把 tunnel 地址注册到 Cloudflare Worker → 启动 MCPHub。客户端始终只访问稳定的 Worker 域名，感知不到底层 tunnel 地址轮换。
 - **零手工密钥**：首次运行自动生成 MCPHub 管理员密码（`ADMIN_PASSWORD`），种子化所有配置文件，并明确告诉你还有哪些值需要手工填。
 - **凭据边界清晰**：Cloudflare 注册密钥（`ADMIN_SECRET`）只被注册脚本读取，不进入 MCPHub 进程环境；upstream 真实凭据只存在本机 `.env`，客户端永远看不到。
 
@@ -28,7 +28,7 @@ MCPHub 本身是一个完整的 MCP 聚合 control plane。本仓库把锁定版
 
 ## 快速开始
 
-要求：Node.js >= 22，Cloudflare 账号，cloudflared。
+要求：Node.js >= 22，Cloudflare 账号，cloudflared。启动器是跨平台 Node 脚本，macOS / Linux / Windows 命令一致。
 
 **1. 安装**
 
@@ -44,7 +44,7 @@ npm ci --prefix mcphub
 **3. 启动**
 
 ```bash
-bash start.sh
+node start.mjs
 ```
 
 首次运行会自动种子化配置、生成管理员密码，然后告诉你还需要填什么——把 `WORKER_PUBLIC_URL` 和 `ADMIN_SECRET` 填进 `cloudflare/worker/.env`、把 `INSTALL_BASE_URL` 填进 `mcphub/.env`，再跑一次即可。启动成功后会打印 connector 速查表：
@@ -57,7 +57,7 @@ OAuth login:   username 'admin', password = ADMIN_PASSWORD in mcphub/.env
 
 **4. 在 MCP 客户端中配置 connector**：填入上面的 URL，浏览器跳转后用 `admin` + `.env` 里的密码授权一次，之后靠 refresh token 自动续期。
 
-## `bash start.sh` 启动的服务与端口
+## `node start.mjs` 启动的服务与端口
 
 每次运行依次完成以下步骤（幂等，可安全重跑）：
 
@@ -70,7 +70,7 @@ OAuth login:   username 'admin', password = ADMIN_PASSWORD in mcphub/.env
 
 - 端口可用环境变量 `PORT` 覆盖（默认 `39100`）。
 - 日志：`logs/cloudflared-public.log`（每次启动截断）。
-- 停止后台 tunnel：`pkill -f 'cloudflared.*--url http://127.0.0.1:39100'`（端口改动时同步替换）。
+- 停止后台 tunnel：macOS/Linux 用 `pkill -f 'cloudflared.*--url http://127.0.0.1:39100'`（端口改动时同步替换）；Windows 用任务管理器结束 `cloudflared` 进程，或直接重跑 `node start.mjs`（会替换指向同一端口的旧 tunnel）。
 - `npm run start:local` 只启动 MCPHub 本身，不建 tunnel、不注册 Worker。
 
 ## 如何配置路由与工具筛选
@@ -122,9 +122,8 @@ Dashboard 在 `http://127.0.0.1:39100/`（用户名 `admin`，密码见 `mcphub/
 ## 目录结构
 
 ```text
-start.sh                  ← 项目入口：一键公网部署
-scripts/init-env.sh       ← 内部初始化（种子化配置、生成密钥，入口脚本自动调用）
-mcphub/                   ← MCPHub 本机部署：锁定的 npm 依赖、配置模板、启动脚本
+start.mjs                 ← 项目入口：一键公网部署（--local 则只起本机 MCPHub）
+mcphub/                   ← MCPHub 本机部署：锁定的 npm 依赖与配置模板
 cloudflare/worker/        ← Worker 代码与部署说明（独立部署，不随本机进程）
 docs/                     ← 部署指南、设计与调研文档
 ```
@@ -142,7 +141,7 @@ docs/                     ← 部署指南、设计与调研文档
 ## 安全边界与实践经验
 
 - `mcphub/data/mcp_settings.json` 是运行时文件（MCPHub 会把 OAuth client/token 回写进去），已 gitignore，**不要提交**。
-- 两个 `.env` 刻意分离，不要合并：`mcphub/.env` 由 MCPHub 进程读取；`cloudflare/worker/.env` 只被 `start.sh` 以不导出方式读取。
+- 两个 `.env` 刻意分离，不要合并：`mcphub/.env` 由 MCPHub 进程读取；`cloudflare/worker/.env` 只被 `start.mjs` 读取，从不进入任何子进程环境。
 - **SSRF / loopback**：MCPHub 默认阻断回环地址 upstream，模板已通过 `systemConfig.network.allowedCidrs` 显式放行 `127.0.0.0/8` 与 `::1/128`；不要扩大成任意内网或全网放行。
 - **最小权限暴露**：公网端点默认建议通过 `tools` 白名单只暴露只读工具（模板中 `notes-readonly` 以 Trilium 为例仅开放读/查工具、剔除写/删工具）；写操作建议单独建组按需开放，避免直接 `tools: "all"`。
 - **OAuth 行为**：标准 DCR + PKCE + refresh token 可直接用于 ChatGPT Web 等 MCP 客户端；MCPHub 重启后 refresh token 仍可正常换取新 token；客户端的 bearer token 不会默认透传给 upstream。

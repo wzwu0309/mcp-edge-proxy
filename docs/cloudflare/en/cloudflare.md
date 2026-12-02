@@ -8,7 +8,7 @@ Cloudflare dashboard; the free tier is more than enough (100k
 requests/day, KV included).
 
 ```
-start.sh ──PUT /_upstream──> Worker (mcphub.<you>.workers.dev)
+start.mjs ──PUT /_upstream──> Worker (mcphub.<you>.workers.dev)
                                        │  stores tunnel URL in KV (UPSTREAM)
                                        ▼
 MCP clients ──all other requests──>  proxied verbatim to the current tunnel → local MCPHub
@@ -57,7 +57,7 @@ select the `mcphub-upstream` you just created → save.
 
 ### 4. Add the `ADMIN_SECRET`
 
-`ADMIN_SECRET` is **not a Cloudflare API token — it is a random passphrase you generate yourself**. Every time `start.sh` obtains a new ephemeral tunnel address it calls `PUT /_upstream` with this passphrase to register the address with the Worker, so strangers can't repoint your public entry.
+`ADMIN_SECRET` is **not a Cloudflare API token — it is a random passphrase you generate yourself**. Every time `start.mjs` obtains a new ephemeral tunnel address it calls `PUT /_upstream` with this passphrase to register the address with the Worker, so strangers can't repoint your public entry.
 
 ```bash
 openssl rand -hex 32
@@ -76,7 +76,7 @@ The worker's URL is shown on its overview page
 (`https://mcphub.<subdomain>.workers.dev`) — the red-boxed field below:
 ![worker overview page workers.dev URL](../images/env-conf-1.png)
 
-First create both local config files so later steps never hit a missing file: run `bash start.sh` once from the repo root — it auto-seeds `cloudflare/worker/.env` and `mcphub/.env` from their templates (and auto-generates MCPHub's `ADMIN_PASSWORD`), then lists the remaining manual values and exits. Alternatively copy both templates by hand: `cp cloudflare/worker/.env.example cloudflare/worker/.env && cp mcphub/.env.example mcphub/.env`.
+First create both local config files so later steps never hit a missing file: run `node start.mjs` once from the repo root — it auto-seeds `cloudflare/worker/.env` and `mcphub/.env` from their templates (and auto-generates MCPHub's `ADMIN_PASSWORD`), then lists the remaining manual values and exits. Alternatively copy both templates by hand: `cp cloudflare/worker/.env.example cloudflare/worker/.env && cp mcphub/.env.example mcphub/.env`.
 
 Fill `cloudflare/worker/.env`:
 
@@ -105,7 +105,7 @@ curl -i -X PUT "$WORKER_PUBLIC_URL/_upstream" \
   -H "Authorization: Bearer wrong" -d "https://x.trycloudflare.com"
 ```
 
-Then run `bash start.sh` — its "published to worker
+Then run `node start.mjs` — its "published to worker
 facade" line means the PUT succeeded. Final check (full chain Worker →
 tunnel → MCPHub):
 
@@ -123,7 +123,7 @@ curl "$WORKER_PUBLIC_URL/.well-known/oauth-protected-resource/mcp/notes-readonly
 | Symptom | Cause |
 |---|---|
 | `KV binding UPSTREAM is not configured` (500) | binding missing or misnamed — must be exactly `UPSTREAM` |
-| `upstream not registered yet` (503) after `start.sh` | the `/_upstream` PUT failed — check `ADMIN_SECRET` and `PROXY` in `cloudflare/worker/.env` |
+| `upstream not registered yet` (503) after `start.mjs` | the `/_upstream` PUT failed — check `ADMIN_SECRET` and `PROXY` in `cloudflare/worker/.env` |
 | `forbidden` (403) on PUT | secret mismatch between Worker and `cloudflare/worker/.env` |
 | `ADMIN_SECRET is not configured` (500) | the `ADMIN_SECRET` secret is missing in the Worker's settings |
 | Worker URL unreachable from your machine | network blocks `*.workers.dev` — set `PROXY=` in `cloudflare/worker/.env` (external clients are unaffected) |

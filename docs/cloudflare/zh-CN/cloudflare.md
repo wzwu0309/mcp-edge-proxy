@@ -7,7 +7,7 @@ MCP 客户端连接器用。在 Cloudflare 控制台一次性配置；免费套�
 (每天 10 万请求，含 KV)。
 
 ```
-start.sh ──PUT /_upstream──> Worker (mcphub.<you>.workers.dev)
+start.mjs ──PUT /_upstream──> Worker (mcphub.<you>.workers.dev)
                                        │  tunnel URL 存进 KV(UPSTREAM)
                                        ▼
 MCP 客户端 ──其他所有请求──>   原样代理到当前 tunnel → 本机 MCPHub
@@ -55,7 +55,7 @@ MCP 客户端 ──其他所有请求──>   原样代理到当前 tunnel →
 
 ### 4. 添加 `ADMIN_SECRET`
 
-`ADMIN_SECRET` **不是 Cloudflare 提供的 API Token，而是你自己生成的一串随机口令**——`start.sh` 每次拿到新的临时 tunnel 地址时，会带着这串口令调用 `PUT /_upstream` 把地址登记给 Worker，防止外人篡改你的公网入口。
+`ADMIN_SECRET` **不是 Cloudflare 提供的 API Token，而是你自己生成的一串随机口令**——`start.mjs` 每次拿到新的临时 tunnel 地址时，会带着这串口令调用 `PUT /_upstream` 把地址登记给 Worker，防止外人篡改你的公网入口。
 
 ```bash
 openssl rand -hex 32
@@ -74,7 +74,7 @@ worker 的 URL 在它的概览页能看到
 (`https://mcphub.<subdomain>.workers.dev`)。WORKER_PUBLIC_URL 为下图红色方框标记处：
 ![worker 概览页的 workers.dev URL](../images/env-conf-1.png)
 
-先准备好两个本地配置文件，避免后面找不到文件：在仓库根目录运行一次 `bash start.sh`——它会自动从模板种子化 `cloudflare/worker/.env` 和 `mcphub/.env`（并自动生成 MCPHub 的 `ADMIN_PASSWORD`），然后列出还需要手动填的值并退出；也可以手动 `cp cloudflare/worker/.env.example cloudflare/worker/.env && cp mcphub/.env.example mcphub/.env`。
+先准备好两个本地配置文件，避免后面找不到文件：在仓库根目录运行一次 `node start.mjs`——它会自动从模板种子化 `cloudflare/worker/.env` 和 `mcphub/.env`（并自动生成 MCPHub 的 `ADMIN_PASSWORD`），然后列出还需要手动填的值并退出；也可以手动 `cp cloudflare/worker/.env.example cloudflare/worker/.env && cp mcphub/.env.example mcphub/.env`。
 
 填写 `cloudflare/worker/.env`：
 
@@ -102,7 +102,7 @@ curl -i -X PUT "$WORKER_PUBLIC_URL/_upstream" \
   -H "Authorization: Bearer wrong" -d "https://x.trycloudflare.com"
 ```
 
-然后运行 `bash start.sh` —— 输出 "published to worker
+然后运行 `node start.mjs` —— 输出 "published to worker
 facade" 即注册成功。最后验证全链路(Worker → tunnel → MCPHub):
 
 ```bash
@@ -118,7 +118,7 @@ curl "$WORKER_PUBLIC_URL/.well-known/oauth-protected-resource/mcp/notes-readonly
 | 症状 | 原因 |
 |---|---|
 | `KV binding UPSTREAM is not configured`(500) | 绑定没建或名字写错 —— 必须正好是 `UPSTREAM` |
-| `start.sh` 之后仍 `upstream not registered yet`(503) | `/_upstream` PUT 失败 —— 查 `cloudflare/worker/.env` 里的 `ADMIN_SECRET` 和 `PROXY` |
+| `start.mjs` 之后仍 `upstream not registered yet`(503) | `/_upstream` PUT 失败 —— 查 `cloudflare/worker/.env` 里的 `ADMIN_SECRET` 和 `PROXY` |
 | PUT 返回 `forbidden`(403) | Worker 密钥与 `cloudflare/worker/.env` 不一致 |
 | `ADMIN_SECRET is not configured`(500) | Worker 后台还没添加 `ADMIN_SECRET` secret |
 | 本机访问不了 Worker URL | 网络封 `*.workers.dev` —— 在 `cloudflare/worker/.env` 设 `PROXY=`(外部 MCP 客户端不受影响) |

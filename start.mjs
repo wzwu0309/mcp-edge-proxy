@@ -1,0 +1,391 @@
+#!/usr/bin/env node
+// Public MCPHub edge launcher: first-run init -> quick tunnel -> Worker
+// registration -> MCPHub (foreground). Cross-platform (macOS / Linux / Windows).
+//
+//   node start.mjs           public exposure path (tunnel + Worker + MCPHub)
+//   node start.mjs --local   plain local MCPHub only, no Cloudflare exposure
+//
+// The tunnel keeps running in the background after MCPHub exits; re-running
+// replaces only tunnels targeting the same port, leaving others untouched.
+
+import { spawn, spawnSync } from 'node:child_process'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const isWin = process.platform === 'win32'
+const ROOT = path.dirname(fileURLToPath(import.meta.url))
+process.chdir(ROOT)
+
+const LOCAL_ONLY = process.argv.includes('--local')
+const PORT = process.env.PORT || '39100'
+const MCPHUB_DIR = path.join(ROOT, 'mcphub')
+const MCPHUB_ENV = path.join(MCPHUB_DIR, '.env')
+const WORKER_ENV = path.join(ROOT, 'cloudflare', 'worker', '.env')
+const SETTINGS_PATH = path.join(MCPHUB_DIR, 'data', 'mcp_settings.json')
+const LOG_DIR = path.join(ROOT, 'logs')
+
+function fail(msg) {
+  console.error(msg)
+  process.exit(1)
+}
+
+// ---------------------------------------------------------------------------
+// KEY=VALUE env-file helpers. Byte-precision is unnecessary in Node — strings
+// round-trip cleanly — but line endings (CRLF/LF) are still preserved per line
+// so hand-edited Windows files keep their shape.
+// ---------------------------------------------------------------------------
+
+function parseEnvFile(file) {
+  const out = new Map()
+  let data
+  try {
+    data = fs.readFileSync(file, 'utf8')
+  } catch {
+    return out
+  }
+  for (const raw of data.split(/\r\n|\n|\r/)) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(raw)
+    if (!m) continue
+    let value = m[2].trim()
+    if (value.length >= 2 && value[0] === value[value.length - 1] && (value[0] === '"' || value[0] === "'")) {
+      value = value.slice(1, -1)
+    }
+    out.set(m[1], value)
+  }
+  return out
+}
+
+function writeKeyValue(file, key, value) {
+  const data = fs.readFileSync(file, 'utf8')
+  const lines = data.split(/(?<=\r\n|\n|\r)/)
+  const pattern = new RegExp(`^${key}=`)
+  let replaced = false
+  const out = lines.map((line) => {
+    const body = line.replace(/\r\n|\n|\r$/, '')
+    const ending = line.slice(body.length)
+    if (!replaced && pattern.test(body)) {
+      replaced = true
+      return `${key}=${value}${ending}`
+    }
+    return line
+  })
+  if (!replaced) {
+    if (out.length && !/[\r\n]$/.test(out[out.length - 1])) out[out.length - 1] += '\n'
+    out.push(`${key}=${value}\n`)
+  }
+  fs.writeFileSync(file, out.join(''))
+}
+
+function chmod600(file) {
+  if (!isWin) fs.chmodSync(file, 0o600)
+}
+
+function keyState(file, key) {
+  let data
+  try {
+    data = fs.readFileSync(file, 'utf8')
+  } catch {
+    return 'error'
+  }
+  const pattern = new RegExp(`^${key}=(.*)$`)
+  for (const raw of data.split(/\r\n|\n|\r/)) {
+    const m = pattern.exec(raw)
+    if (!m) continue
+    let value = m[1].trim()
+    if (value.length >= 2 && value[0] === value[value.length - 1] && (value[0] === '"' || value[0] === "'")) {
+      value = value.slice(1, -1)
+    }
+    if (value.length === 0) return 'empty'
+    if (value === 'change-me-local-only') return 'placeholder'
+    return 'set'
+  }
+  return 'absent'
+}
+
+// True when the key is empty or still holds an angle-bracket template
+// placeholder (e.g. https://mcphub.<account-subdomain>.workers.dev).
+function keyNeedsManual(file, key) {
+  let data
+  try {
+    data = fs.readFileSync(file, 'utf8')
+  } catch {
+    return true
+  }
+  const pattern = new RegExp(`^${key}=(.*)$`)
+  for (const raw of data.split(/\r\n|\n|\r/)) {
+    const m = pattern.exec(raw)
+    if (!m) continue
+    let value = m[1].trim()
+    if (value.length >= 2 && value[0] === value[value.length - 1] && (value[0] === '"' || value[0] === "'")) {
+      value = value.slice(1, -1)
+    }
+    return value.length === 0 || value.includes('<') || value.includes('>')
+  }
+  return true
+}
+
+function seedIfMissing(target, example) {
+  if (fs.existsSync(target)) return
+  if (!fs.existsSync(example)) fail(`missing template: ${example}`)
+  fs.copyFileSync(example, target)
+  chmod600(target)
+  console.log(`${path.relative(ROOT, target)}: seeded from ${path.relative(ROOT, example)}`)
+}
+
+function ensureSecret(file, key, bytes) {
+  const state = keyState(file, key)
+  // ADMIN_PASSWORD is purely local, so a placeholder is safe to overwrite;
+  // any real value is never touched.
+  if (state === 'absent' || state === 'empty' || state === 'placeholder') {
+    writeKeyValue(file, key, crypto.randomBytes(bytes).toString('hex'))
+    chmod600(file)
+    console.log(`${path.relative(ROOT, file)}: generated ${key}`)
+  } else if (state === 'set') {
+    console.log(`${path.relative(ROOT, file)}: kept existing ${key}`)
+  } else {
+    fail(`could not inspect ${key} in ${file}`)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// First-run init (was scripts/init-env.sh): seed missing .env files, generate
+// purely-local secrets, report externally-managed values still needing input.
+// ---------------------------------------------------------------------------
+
+function initEnv() {
+  seedIfMissing(MCPHUB_ENV, path.join(MCPHUB_DIR, '.env.example'))
+  ensureSecret(MCPHUB_ENV, 'ADMIN_PASSWORD', 16)
+  seedIfMissing(WORKER_ENV, path.join(ROOT, 'cloudflare', 'worker', '.env.example'))
+
+  // ADMIN_SECRET is a shared secret whose authoritative copy lives in the
+  // Cloudflare dashboard — the local file is a manual copy, like WORKER_PUBLIC_URL.
+  const manual = []
+  if (keyNeedsManual(WORKER_ENV, 'ADMIN_SECRET')) manual.push('ADMIN_SECRET')
+  if (keyNeedsManual(WORKER_ENV, 'WORKER_PUBLIC_URL')) manual.push('WORKER_PUBLIC_URL')
+  if (keyNeedsManual(MCPHUB_ENV, 'INSTALL_BASE_URL')) manual.push('INSTALL_BASE_URL')
+  console.log(manual.length ? `Summary: still need manual values: ${manual.join(' ')}` : 'Summary: no manual values are empty.')
+}
+
+// ---------------------------------------------------------------------------
+// MCPHub startup (was mcphub/start-mcphub.sh). Spawns the cli entry directly
+// with node — no platform-specific npm shims involved.
+// ---------------------------------------------------------------------------
+
+function ensureSettingsSeeded() {
+  fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true })
+  if (!fs.existsSync(SETTINGS_PATH)) {
+    fs.copyFileSync(path.join(MCPHUB_DIR, 'config', 'mcp_settings.example.json'), SETTINGS_PATH)
+  }
+}
+
+function startMcphub() {
+  const cli = path.join(MCPHUB_DIR, 'node_modules', '@samanhappy', 'mcphub', 'bin', 'cli.js')
+  if (!fs.existsSync(cli)) {
+    fail('MCPHub is not installed. Run: npm ci --prefix mcphub --registry=https://registry.npmmirror.com (from the repository root)')
+  }
+  if (!isWin) process.umask(0o077)
+
+  const fileEnv = parseEnvFile(MCPHUB_ENV)
+  const env = { ...process.env, ...Object.fromEntries(fileEnv) }
+  env.PORT = env.PORT || PORT
+  env.MCPHUB_HOST = env.MCPHUB_HOST || '127.0.0.1'
+  env.INSTALL_BASE_URL = (env.INSTALL_BASE_URL || `http://127.0.0.1:${env.PORT}`).replace(/\/+$/, '')
+  if (!env.MCPHUB_SETTING_PATH) {
+    env.MCPHUB_SETTING_PATH = SETTINGS_PATH
+    ensureSettingsSeeded()
+  }
+
+  console.log(`Starting MCPHub on ${env.MCPHUB_HOST}:${env.PORT}\nSettings: ${env.MCPHUB_SETTING_PATH}`)
+  const result = spawnSync(process.execPath, [cli], { stdio: 'inherit', env, cwd: MCPHUB_DIR })
+  process.exit(result.status ?? 1)
+}
+
+// ---------------------------------------------------------------------------
+// Process management: port-scoped so other cloudflared tunnels stay untouched.
+// ---------------------------------------------------------------------------
+
+function killTunnelsForPort() {
+  const pattern = `cloudflared.*--url http://127\\.0\\.0\\.1:${PORT}`
+  if (isWin) {
+    spawnSync('powershell', ['-NoProfile', '-Command',
+      'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match $env:TARGET_PATTERN } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }'],
+      { env: { ...process.env, TARGET_PATTERN: pattern }, stdio: 'ignore' })
+  } else {
+    spawnSync('pkill', ['-f', pattern], { stdio: 'ignore' })
+  }
+}
+
+function resolveCloudflared(configured) {
+  const candidates = []
+  if (configured) {
+    if (configured.includes('/') || configured.includes('\\')) {
+      if (fs.existsSync(configured)) return configured
+      fail(`cloudflared not found at configured path: ${configured}`)
+    }
+    candidates.push(configured)
+  }
+  candidates.push(isWin ? 'cloudflared.exe' : 'cloudflared', 'cloudflared')
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    for (const name of candidates) {
+      const full = path.join(dir, name)
+      try {
+        fs.accessSync(full, fs.constants.X_OK)
+        return full
+      } catch { /* keep scanning */ }
+    }
+  }
+  fail('cloudflared not found — install it or set CLOUDFLARED in cloudflare/worker/.env')
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+// ---------------------------------------------------------------------------
+// Quick tunnel: provision with backoff retry, extract the rotating origin from
+// the merged log, then register it with the Worker facade.
+// ---------------------------------------------------------------------------
+
+async function startTunnel(cloudflared) {
+  fs.mkdirSync(LOG_DIR, { recursive: true })
+  const logFile = path.join(LOG_DIR, 'cloudflared-public.log')
+  const urlRe = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/
+
+  // Quick-tunnel provisioning is rate-limited per egress IP and cloudflared
+  // exits immediately on failure — retry with backoff. Each attempt starts clean.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    killTunnelsForPort()
+    await sleep(1000)
+    fs.writeFileSync(logFile, '')
+    const fd = fs.openSync(logFile, 'a')
+    const child = spawn(cloudflared, ['tunnel', '--url', `http://127.0.0.1:${PORT}`, '--protocol', 'http2', '--no-autoupdate'], {
+      detached: !isWin,
+      windowsHide: true,
+      stdio: ['ignore', fd, fd],
+    })
+    child.unref()
+    fs.closeSync(fd)
+
+    let tunnelUrl = ''
+    for (let i = 0; i < 30; i++) {
+      await sleep(2000)
+      const m = urlRe.exec(fs.readFileSync(logFile, 'utf8'))
+      if (m) {
+        tunnelUrl = m[0]
+        break
+      }
+      // Liveness of our own child — no pattern matching needed within a run.
+      if (child.exitCode !== null || child.signalCode !== null) break
+    }
+    if (tunnelUrl) return tunnelUrl
+    if (child.exitCode === null && child.signalCode === null) {
+      try { child.kill() } catch { /* already gone */ }
+    }
+    if (attempt < 3) {
+      console.log(`  provisioning attempt ${attempt} failed (see logs/cloudflared-public.log); retrying in 15s`)
+      await sleep(15000)
+    }
+  }
+  fail('  FAILED to provision quick tunnel — see logs/cloudflared-public.log')
+}
+
+function registerWithWorker(workerUrl, adminSecret, tunnelUrl, proxy) {
+  const args = ['-sf', '--max-time', '15']
+  if (proxy) args.push('--proxy', proxy)
+  args.push('-X', 'PUT', `${workerUrl}/_upstream`, '-H', `Authorization: Bearer ${adminSecret}`, '-d', tunnelUrl)
+  const result = spawnSync(isWin ? 'curl.exe' : 'curl', args, { stdio: ['ignore', 'ignore', 'pipe'] })
+  return result.status === 0
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+async function main() {
+  initEnv()
+
+  if (LOCAL_ONLY) {
+    startMcphub()
+    return // unreachable — startMcphub exits
+  }
+
+  if (!fs.existsSync(WORKER_ENV)) {
+    fail(`Missing ${path.relative(ROOT, WORKER_ENV)} — copy cloudflare/worker/.env.example and fill WORKER_PUBLIC_URL / ADMIN_SECRET`)
+  }
+  // Values stay in this process — ADMIN_SECRET is never passed to any child.
+  const workerCfg = parseEnvFile(WORKER_ENV)
+  const workerUrl = (workerCfg.get('WORKER_PUBLIC_URL') || '').replace(/\/+$/, '')
+  const adminSecret = workerCfg.get('ADMIN_SECRET') || ''
+  if (!workerUrl) fail(`set WORKER_PUBLIC_URL in ${path.relative(ROOT, WORKER_ENV)} — the real URL of your mcphub Worker`)
+  if (workerUrl.includes('<') || workerUrl.includes('>')) {
+    fail(`WORKER_PUBLIC_URL is still the template placeholder — set the real Worker URL in ${path.relative(ROOT, WORKER_ENV)}`)
+  }
+  if (!adminSecret) fail(`set ADMIN_SECRET in ${path.relative(ROOT, WORKER_ENV)} — copy the exact value configured as the Worker secret in the Cloudflare dashboard`)
+  const proxy = workerCfg.get('PROXY') || process.env.PROXY || ''
+  const cloudflared = resolveCloudflared(workerCfg.get('CLOUDFLARED') || process.env.CLOUDFLARED || '')
+
+  // OAuth metadata must advertise the stable Worker origin, never the rotating
+  // tunnel origin — fail fast if mcphub/.env disagrees.
+  const mcphubCfg = parseEnvFile(MCPHUB_ENV)
+  const installUrl = (mcphubCfg.get('INSTALL_BASE_URL') || '').replace(/\/+$/, '')
+  if (!installUrl) fail(`mcphub/.env must set INSTALL_BASE_URL=${workerUrl} for the public deployment`)
+  if (installUrl !== workerUrl) {
+    fail(`INSTALL_BASE_URL in mcphub/.env (${installUrl}) != WORKER_PUBLIC_URL (${workerUrl})\nOAuth issuer metadata would be inconsistent — set both to the Worker origin.`)
+  }
+  // Saved settings override env vars inside MCPHub — warn loudly on conflict.
+  try {
+    const baseUrl = ((JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8')).systemConfig || {}).install || {}).baseUrl
+    if (baseUrl && baseUrl.replace(/\/+$/, '') !== workerUrl) {
+      console.error(`WARNING: mcphub/data/mcp_settings.json systemConfig.install.baseUrl overrides INSTALL_BASE_URL and does not match ${workerUrl}`)
+      console.error('Fix or remove that field in the settings file before real OAuth validation.')
+    }
+  } catch { /* settings file absent or unreadable — nothing to warn about */ }
+
+  console.log(`[1/3] cloudflared quick tunnel -> 127.0.0.1:${PORT}`)
+  const tunnelUrl = await startTunnel(cloudflared)
+  console.log(`  ${tunnelUrl}`)
+
+  console.log('[2/3] register upstream with worker')
+  if (!registerWithWorker(workerUrl, adminSecret, tunnelUrl, proxy)) {
+    fail('  FAILED: worker upstream registration (check WORKER_PUBLIC_URL/PROXY/ADMIN_SECRET)')
+  }
+  console.log(`  published to worker facade: ${workerUrl}`)
+
+  console.log('[3/3] starting MCPHub (foreground; tunnel keeps running in background)')
+  console.log(`  once up, verify: curl ${workerUrl}/.well-known/oauth-authorization-server`)
+
+  // Connector cheat sheet. Group names are read from the live settings when
+  // available; the password VALUE is never printed (stdout often ends up in
+  // log files) — only the command to view it. Seed the settings file first so
+  // even a first run prints real group names.
+  ensureSettingsSeeded()
+  let groups = []
+  try {
+    groups = (JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8')).groups || []).map((g) => g.name).filter(Boolean)
+  } catch { /* no settings yet — print the generic form */ }
+  console.log('')
+  console.log('  === ChatGPT connector cheat sheet ===')
+  if (groups.length) {
+    for (const g of groups) console.log(`  connector URL: ${workerUrl}/mcp/${g}`)
+  } else {
+    console.log(`  connector URL: ${workerUrl}/mcp/<group>`)
+  }
+  console.log("  OAuth login:   username 'admin', password = ADMIN_PASSWORD in mcphub/.env")
+  console.log("  view password: grep '^ADMIN_PASSWORD=' mcphub/.env | cut -d= -f2")
+  console.log('  (password applies to the first-initialized admin user; change it later in the dashboard)')
+  console.log('')
+  if (proxy) {
+    console.log(`  (locally add --proxy ${proxy} if workers.dev is unreachable; external clients are unaffected)`)
+  }
+  if (isWin) {
+    console.log('  re-running this script replaces the old tunnel; stop it manually via Task Manager if needed')
+  } else {
+    console.log(`  stop the tunnel later with: pkill -f 'cloudflared.*--url http://127.0.0.1:${PORT}'`)
+  }
+
+  startMcphub()
+}
+
+main().catch((err) => fail(err.stack || String(err)))
