@@ -4,6 +4,7 @@
 //
 //   node start.mjs           public exposure path (tunnel + Worker + MCPHub)
 //   node start.mjs --local   plain local MCPHub only, no Cloudflare exposure
+//   node start.mjs --stop    stop launcher + MCPHub + tunnel for this port
 //
 // Synchronous start-or-fail semantics: the command returns only after MCPHub
 // is confirmed healthy (and, in public mode, after probing the public chain
@@ -27,6 +28,7 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url))
 process.chdir(ROOT)
 
 const LOCAL_ONLY = process.argv.includes('--local')
+const STOP = process.argv.includes('--stop')
 const PORT = process.env.PORT || '39100'
 const MCPHUB_DIR = path.join(ROOT, 'mcphub')
 const MCPHUB_ENV = path.join(MCPHUB_DIR, '.env')
@@ -458,6 +460,14 @@ function registerWithWorker(workerUrl, adminSecret, tunnelUrl, proxy) {
 // ---------------------------------------------------------------------------
 
 async function main() {
+  if (STOP) {
+    // Same cleanup machinery as idempotent re-entry, plus the tunnel — then
+    // done. No-op when nothing is running, so it is safe to call blindly.
+    await replacePreviousInstance()
+    killTunnelsForPort()
+    console.log(`stopped launcher + MCPHub + tunnel for port ${PORT} (anything not running was simply skipped)`)
+    return
+  }
   await replacePreviousInstance()
   initEnv()
 

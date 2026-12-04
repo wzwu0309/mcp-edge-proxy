@@ -59,20 +59,25 @@ OAuth login:   username 'admin', password = ADMIN_PASSWORD in mcphub/.env
 
 ## `node start.mjs` 启动的服务与端口
 
-每次运行依次完成以下步骤（幂等，可安全重跑）：
+一条命令完成整个部署链，**同步返回**——退出码 0 代表公网链路已确认在服务（脚本本身不常驻，无需 `nohup`/`&`）：
+
+1. **幂等替换**上一实例（pidfile 追踪的 launcher、占用本端口的 MCPHub、指向本端口的 tunnel——各有防误杀校验，无手动 kill）；
+2. 建立 quick tunnel 并 `PUT /_upstream` 注册到 Worker（客户端只认稳定 Worker 域名，感知不到 tunnel 地址轮换）；
+3. 后台启动 MCPHub 并**等待健康检查通过**（启动崩溃会带日志尾部立即失败）；
+4. 探测 Worker → tunnel → MCPHub 公网链路，确认后打印 connector 速查表并退出。
 
 | 组件 | 监听 | 说明 |
 |---|---|---|
-| cloudflared quick tunnel | 无本地监听（纯出站连接） | 把 `*.trycloudflare.com` 公网地址转发到 `127.0.0.1:39100`；每次启动轮换新地址，带 3 次退避重试应对出口限流；重跑只替换指向同一端口的旧 tunnel，不影响其他 cloudflared 进程 |
-| MCPHub | `127.0.0.1:39100` | 核心服务：Dashboard、OAuth authorization server、`/mcp/<group>` 端点都在这里；前台运行（Ctrl-C 停止 MCPHub，tunnel 留在后台） |
+| MCPHub | `127.0.0.1:39100`（`PORT` 可覆盖） | 核心服务：Dashboard、OAuth、`/mcp/<group>`；后台常驻，日志 `logs/mcphub.log` |
+| cloudflared quick tunnel | 无（纯出站） | 转发 `*.trycloudflare.com` → `127.0.0.1:39100`；每次启动轮换地址，3 次退避重试；日志 `logs/cloudflared-public.log` |
 
-中间一步不监听端口：`PUT /_upstream` 把新 tunnel 地址注册到 Cloudflare Worker（需 `cloudflare/worker/.env` 配好 `WORKER_PUBLIC_URL` + `ADMIN_SECRET`），客户端始终访问固定的 Worker 公网 origin。
+日常操作就这三条：
 
-- 端口可用环境变量 `PORT` 覆盖（默认 `39100`）。
-- 日志：`logs/cloudflared-public.log`（每次启动截断）。
-- **启动是同步的**：`node start.mjs` 会等待 MCPHub 健康检查通过、并探测公网链路（Worker → tunnel）确认可用后才退出——退出码 0 即代表"已在服务"，脚本本身不常驻，MCPHub 与 tunnel 在后台继续运行，无需 `nohup`/`&`。
-- **重跑 `node start.mjs` 是幂等的**：自动替换上一实例的 launcher（pidfile 追踪，校验后才会杀）、占用本端口的旧 MCPHub（校验命令行确为 MCPHub，拒绝误杀其他进程）以及指向同一端口的旧 tunnel，无需手动 kill。只想停止后台 tunnel 时：macOS/Linux 用 `pkill -f 'cloudflared.*--url http://127.0.0.1:39100'`（端口改动时同步替换），Windows 用任务管理器结束 `cloudflared` 进程。
-- `npm run start:local` 只启动 MCPHub 本身，不建 tunnel、不注册 Worker。
+```bash
+node start.mjs           # 启动 / 重启 / 故障修复——都是这一条，幂等
+node start.mjs --stop    # 停止全部组件（幂等，空跑无害）
+node start.mjs --local   # 只起本机 MCPHub，不建 tunnel、不注册 Worker
+```
 
 ## 如何配置路由与工具筛选
 
@@ -114,11 +119,7 @@ MCPHub 的路由由两层配置决定：先把本机 MCP 服务注册进 `mcpSer
 
 ## 本地开发
 
-```bash
-npm run start:local   # 只起本机 MCPHub，无公网暴露（自带初始化）
-```
-
-Dashboard 在 `http://127.0.0.1:39100/`（用户名 `admin`，密码见 `mcphub/.env` 的 `ADMIN_PASSWORD`）。
+`node start.mjs --local` 只起本机 MCPHub（无公网暴露）。Dashboard 在 `http://127.0.0.1:39100/`（用户名 `admin`，密码见 `mcphub/.env` 的 `ADMIN_PASSWORD`）。
 
 ## 目录结构
 
