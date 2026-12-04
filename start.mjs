@@ -1,9 +1,14 @@
 #!/usr/bin/env node
 // Public MCPHub edge launcher: first-run init -> quick tunnel -> Worker
-// registration -> MCPHub (foreground). Cross-platform (macOS / Linux / Windows).
+// registration -> MCPHub (detached). Cross-platform (macOS / Linux / Windows).
 //
 //   node start.mjs           public exposure path (tunnel + Worker + MCPHub)
 //   node start.mjs --local   plain local MCPHub only, no Cloudflare exposure
+//
+// Synchronous start-or-fail semantics: the command returns only after MCPHub
+// is confirmed healthy (and, in public mode, after probing the public chain
+// through the Worker) — exit code 0 means "serving", not merely "spawned".
+// MCPHub and the tunnel keep running in the background after exit.
 //
 // Re-running is idempotent: it replaces the previous launcher, the MCPHub
 // holding our port, and tunnels targeting the same port — no manual pkill
@@ -202,8 +207,65 @@ function startMcphub() {
   }
 
   console.log(`Starting MCPHub on ${env.MCPHUB_HOST}:${env.PORT}\nSettings: ${env.MCPHUB_SETTING_PATH}`)
-  const result = spawnSync(process.execPath, [cli], { stdio: 'inherit', env, cwd: MCPHUB_DIR })
-  process.exit(result.status ?? 1)
+  fs.mkdirSync(LOG_DIR, { recursive: true })
+  const logFile = path.join(LOG_DIR, 'mcphub.log')
+  fs.writeFileSync(logFile, '')
+  const fd = fs.openSync(logFile, 'a')
+  const child = spawn(process.execPath, [cli], {
+    env,
+    cwd: MCPHUB_DIR,
+    detached: !isWin,
+    windowsHide: true,
+    stdio: ['ignore', fd, fd],
+  })
+  child.unref()
+  fs.closeSync(fd)
+  return { child, env, logFile }
+}
+
+// The launcher only exits once the chain is confirmed up — operators (and
+// watchdog scripts) can trust that a zero exit code means "serving", not
+// merely "processes spawned". Local health is a hard gate; child early-exit
+// is detected so boot crashes surface immediately with the log tail.
+async function waitForLocalHealth(host, port, child, logFile, timeoutMs = 45000) {
+  const url = `http://${host}:${port}/health`
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      const tail = fs.readFileSync(logFile, 'utf8').split('\n').slice(-15).join('\n')
+      fail(`MCPHub exited during boot (code ${child.exitCode ?? child.signalCode}) — last log lines:\n${tail}`)
+    }
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(2500) })
+      if (r.ok) return true
+    } catch { /* not up yet */ }
+    await sleep(1000)
+  }
+  fail(`MCPHub did not become healthy within ${timeoutMs / 1000}s — see ${path.relative(ROOT, logFile)}`)
+}
+
+// Public-chain confirmation is a loud warning rather than a hard failure:
+// quick tunnels self-heal edge-connection flaps within the server-side purge
+// window, so a slow propagation must not tear down a stack that may still
+// come up on its own.
+async function verifyPublicChain(workerUrl, proxy, timeoutMs = 45000) {
+  const probe = `${workerUrl}/.well-known/oauth-authorization-server`
+  const ua = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'
+  const deadline = Date.now() + timeoutMs
+  let lastCode = ''
+  while (Date.now() < deadline) {
+    const args = ['-s', '-o', '/dev/null', '-w', '%{http_code}', '--max-time', '10', '-H', `User-Agent: ${ua}`]
+    if (proxy) args.push('--proxy', proxy)
+    args.push(probe)
+    const r = spawnSync(isWin ? 'curl.exe' : 'curl', args, { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
+    lastCode = (r.stdout || '').trim()
+    if (lastCode === '200') return true
+    await sleep(3000)
+  }
+  console.log(`  WARNING: public chain not confirmed within ${timeoutMs / 1000}s (last probe HTTP ${lastCode || 'timeout'})`)
+  console.log('  the tunnel may still be establishing edge connections — it usually recovers on its own;')
+  console.log(`  re-probe later with: curl -H "User-Agent: Mozilla/5.0" ${probe}`)
+  return false
 }
 
 // ---------------------------------------------------------------------------
@@ -400,8 +462,11 @@ async function main() {
   initEnv()
 
   if (LOCAL_ONLY) {
-    startMcphub()
-    return // unreachable — startMcphub exits
+    const { child, env, logFile } = startMcphub()
+    console.log('  waiting for MCPHub to become healthy…')
+    await waitForLocalHealth(env.MCPHUB_HOST, env.PORT, child, logFile)
+    console.log(`  READY — local MCPHub serving at http://${env.MCPHUB_HOST}:${env.PORT}/mcp/<group> (log: ${path.relative(ROOT, logFile)})`)
+    return
   }
 
   if (!fs.existsSync(WORKER_ENV)) {
@@ -446,20 +511,23 @@ async function main() {
   }
   console.log(`  published to worker facade: ${workerUrl}`)
 
-  console.log('[3/3] starting MCPHub (foreground; tunnel keeps running in background)')
-  console.log(`  once up, verify: curl ${workerUrl}/.well-known/oauth-authorization-server`)
+  console.log('[3/3] starting MCPHub (detached; launcher exits once the chain is confirmed up)')
 
-  // Connector cheat sheet. Group names are read from the live settings when
-  // available; the password VALUE is never printed (stdout often ends up in
-  // log files) — only the command to view it. Seed the settings file first so
-  // even a first run prints real group names.
+  // Group names are read from the live settings when available; the password
+  // VALUE is never printed (stdout often ends up in log files) — only the
+  // command to view it. Seed the settings file first so even a first run
+  // prints real group names.
   ensureSettingsSeeded()
   let groups = []
   try {
     groups = (JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8')).groups || []).map((g) => g.name).filter(Boolean)
   } catch { /* no settings yet — print the generic form */ }
+  const { child, env, logFile } = startMcphub()
+  console.log('  waiting for MCPHub to become healthy…')
+  await waitForLocalHealth(env.MCPHUB_HOST, env.PORT, child, logFile)
+
   console.log('')
-  console.log('  === ChatGPT connector cheat sheet ===')
+  console.log('  === READY — ChatGPT connector cheat sheet ===')
   if (groups.length) {
     for (const g of groups) console.log(`  connector URL: ${workerUrl}/mcp/${g}`)
   } else {
@@ -473,8 +541,13 @@ async function main() {
     console.log(`  (locally add --proxy ${proxy} if workers.dev is unreachable; external clients are unaffected)`)
   }
   console.log('  re-running `node start.mjs` is idempotent — it replaces this instance cleanly, no manual killing needed')
+  console.log('  MCPHub and the tunnel keep running in the background after this command exits')
+  console.log(`  MCPHub log: ${path.relative(ROOT, logFile)}`)
 
-  startMcphub()
+  console.log('  verifying public chain through the worker…')
+  if (await verifyPublicChain(workerUrl, proxy)) {
+    console.log('  public chain confirmed: worker -> tunnel -> MCPHub is serving')
+  }
 }
 
 main().catch((err) => fail(err.stack || String(err)))
