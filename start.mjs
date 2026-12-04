@@ -5,8 +5,11 @@
 //   node start.mjs           public exposure path (tunnel + Worker + MCPHub)
 //   node start.mjs --local   plain local MCPHub only, no Cloudflare exposure
 //
-// The tunnel keeps running in the background after MCPHub exits; re-running
-// replaces only tunnels targeting the same port, leaving others untouched.
+// Re-running is idempotent: it replaces the previous launcher, the MCPHub
+// holding our port, and tunnels targeting the same port — no manual pkill
+// needed. Unrelated processes are never touched: the launcher is tracked by
+// pidfile (verified before killing), the port holder is only killed when its
+// command line is actually MCPHub, and tunnel matching stays port-scoped.
 
 import { spawn, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -25,6 +28,7 @@ const MCPHUB_ENV = path.join(MCPHUB_DIR, '.env')
 const WORKER_ENV = path.join(ROOT, 'cloudflare', 'worker', '.env')
 const SETTINGS_PATH = path.join(MCPHUB_DIR, 'data', 'mcp_settings.json')
 const LOG_DIR = path.join(ROOT, 'logs')
+const PID_FILE = path.join(LOG_DIR, 'start.pid')
 
 function fail(msg) {
   console.error(msg)
@@ -217,6 +221,94 @@ function killTunnelsForPort() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Idempotent re-entry: replace the previous instance of this exact launcher
+// stack. Two pieces of state make this precise instead of pattern-guessing:
+//   1. PID_FILE records the previous launcher's pid — verified to still be a
+//      start.mjs process before killing (pid recycling must never assassinate
+//      an innocent process);
+//   2. the port holder is only killed when its command line actually is
+//      MCPHub — anything else on the port is the operator's problem, not ours
+//      to "fix" by killing it.
+// ---------------------------------------------------------------------------
+
+function commandLineOf(pid) {
+  if (isWin) {
+    const r = spawnSync('powershell', ['-NoProfile', '-Command',
+      `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -ErrorAction SilentlyContinue).CommandLine`],
+      { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
+    return (r.stdout || '').trim()
+  }
+  const r = spawnSync('ps', ['-p', String(pid), '-o', 'args='], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
+  return (r.stdout || '').trim()
+}
+
+function killPreviousLauncher() {
+  let pid
+  try {
+    pid = parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10)
+  } catch {
+    return false // no pidfile — nothing to replace
+  }
+  if (!Number.isFinite(pid) || pid === process.pid) return false
+  const cmd = commandLineOf(pid)
+  if (!cmd) return false // process gone — stale pidfile
+  if (!cmd.includes('start.mjs')) {
+    console.log(`  note: pidfile pid ${pid} now belongs to an unrelated process — leaving it alone`)
+    return false
+  }
+  try {
+    process.kill(pid)
+    console.log(`  replacing previous launcher (pid ${pid})`)
+    return true
+  } catch {
+    return false // already gone
+  }
+}
+
+function freePortFromMcphub() {
+  if (isWin) {
+    const ps1 = [
+      `$conns = Get-NetTCPConnection -LocalPort $env:TARGET_PORT -State Listen -ErrorAction SilentlyContinue`,
+      `foreach ($c in $conns) {`,
+      `  $procId = $c.OwningProcess`,
+      `  $cl = (Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue).CommandLine`,
+      `  if ($cl -match 'mcphub') { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }`,
+      `}`,
+    ].join('; ')
+    spawnSync('powershell', ['-NoProfile', '-Command', ps1],
+      { env: { ...process.env, TARGET_PORT: String(PORT) }, stdio: 'ignore' })
+    return
+  }
+  const r = spawnSync('lsof', ['-tiTCP:' + PORT, '-sTCP:LISTEN'], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
+  const pids = (r.stdout || '').split(/\s+/).filter(Boolean)
+  for (const p of pids) {
+    const pid = parseInt(p, 10)
+    if (!Number.isFinite(pid) || pid === process.pid) continue
+    const cmd = commandLineOf(pid)
+    if (/mcphub/i.test(cmd)) {
+      try {
+        process.kill(pid)
+        console.log(`  replacing previous MCPHub (pid ${pid})`)
+      } catch { /* already gone */ }
+    } else if (cmd) {
+      fail(`port ${PORT} is held by a non-MCPHub process (pid ${pid}: ${cmd.slice(0, 120)}) — refusing to kill it; free the port yourself or set PORT`)
+    }
+  }
+}
+
+async function replacePreviousInstance() {
+  fs.mkdirSync(LOG_DIR, { recursive: true })
+  const killedLauncher = killPreviousLauncher()
+  if (killedLauncher) {
+    // The orphan may have a just-spawned MCPHub child that has not bound the
+    // port yet — give it a beat to surface before scanning listeners.
+    await sleep(800)
+  }
+  freePortFromMcphub()
+  fs.writeFileSync(PID_FILE, String(process.pid))
+}
+
 function resolveCloudflared(configured) {
   const candidates = []
   if (configured) {
@@ -304,6 +396,7 @@ function registerWithWorker(workerUrl, adminSecret, tunnelUrl, proxy) {
 // ---------------------------------------------------------------------------
 
 async function main() {
+  await replacePreviousInstance()
   initEnv()
 
   if (LOCAL_ONLY) {
@@ -379,11 +472,7 @@ async function main() {
   if (proxy) {
     console.log(`  (locally add --proxy ${proxy} if workers.dev is unreachable; external clients are unaffected)`)
   }
-  if (isWin) {
-    console.log('  re-running this script replaces the old tunnel; stop it manually via Task Manager if needed')
-  } else {
-    console.log(`  stop the tunnel later with: pkill -f 'cloudflared.*--url http://127.0.0.1:${PORT}'`)
-  }
+  console.log('  re-running `node start.mjs` is idempotent — it replaces this instance cleanly, no manual killing needed')
 
   startMcphub()
 }

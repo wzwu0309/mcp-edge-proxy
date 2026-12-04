@@ -70,7 +70,7 @@ OAuth login:   username 'admin', password = ADMIN_PASSWORD in mcphub/.env
 
 - 端口可用环境变量 `PORT` 覆盖（默认 `39100`）。
 - 日志：`logs/cloudflared-public.log`（每次启动截断）。
-- 停止后台 tunnel：macOS/Linux 用 `pkill -f 'cloudflared.*--url http://127.0.0.1:39100'`（端口改动时同步替换）；Windows 用任务管理器结束 `cloudflared` 进程，或直接重跑 `node start.mjs`（会替换指向同一端口的旧 tunnel）。
+- **重跑 `node start.mjs` 是幂等的**：自动替换上一实例的 launcher（pidfile 追踪，校验后才会杀）、占用本端口的旧 MCPHub（校验命令行确为 MCPHub，拒绝误杀其他进程）以及指向同一端口的旧 tunnel，无需手动 kill。只想停止后台 tunnel 时：macOS/Linux 用 `pkill -f 'cloudflared.*--url http://127.0.0.1:39100'`（端口改动时同步替换），Windows 用任务管理器结束 `cloudflared` 进程。
 - `npm run start:local` 只启动 MCPHub 本身，不建 tunnel、不注册 Worker。
 
 ## 如何配置路由与工具筛选
