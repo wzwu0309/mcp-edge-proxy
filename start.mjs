@@ -193,7 +193,7 @@ function ensureSettingsSeeded() {
   }
 }
 
-function startMcphub() {
+function startMcphub(publicUrl) {
   const cli = path.join(MCPHUB_DIR, 'node_modules', '@samanhappy', 'mcphub', 'bin', 'cli.js')
   if (!fs.existsSync(cli)) {
     fail('MCPHub is not installed. Run: npm ci --prefix mcphub --registry=https://registry.npmmirror.com (from the repository root)')
@@ -204,7 +204,19 @@ function startMcphub() {
   const env = { ...process.env, ...Object.fromEntries(fileEnv) }
   env.PORT = env.PORT || PORT
   env.MCPHUB_HOST = env.MCPHUB_HOST || '127.0.0.1'
-  env.INSTALL_BASE_URL = (env.INSTALL_BASE_URL || `http://127.0.0.1:${env.PORT}`).replace(/\/+$/, '')
+  if (publicUrl) {
+    // Single source of truth: the Worker origin is injected into MCPHub's
+    // environment, and dotenv never overrides an already-set variable, so a
+    // stale INSTALL_BASE_URL in mcphub/.env cannot win. OAuth metadata must
+    // advertise the stable Worker origin, never the rotating tunnel origin.
+    const stale = (fileEnv.get('INSTALL_BASE_URL') || '').replace(/\/+$/, '')
+    if (stale && stale !== publicUrl) {
+      console.log(`  note: ignoring INSTALL_BASE_URL=${stale} in mcphub/.env — injecting WORKER_PUBLIC_URL (${publicUrl}); remove the key from mcphub/.env`)
+    }
+    env.INSTALL_BASE_URL = publicUrl
+  } else {
+    env.INSTALL_BASE_URL = (env.INSTALL_BASE_URL || `http://127.0.0.1:${env.PORT}`).replace(/\/+$/, '')
+  }
   if (!env.MCPHUB_SETTING_PATH) {
     env.MCPHUB_SETTING_PATH = SETTINGS_PATH
     ensureSettingsSeeded()
@@ -510,15 +522,10 @@ async function main() {
   const proxy = workerCfg.get('PROXY') || process.env.PROXY || ''
   const cloudflared = resolveCloudflared(workerCfg.get('CLOUDFLARED') || process.env.CLOUDFLARED || '')
 
-  // OAuth metadata must advertise the stable Worker origin, never the rotating
-  // tunnel origin — fail fast if mcphub/.env disagrees.
-  const mcphubCfg = parseEnvFile(MCPHUB_ENV)
-  const installUrl = (mcphubCfg.get('INSTALL_BASE_URL') || '').replace(/\/+$/, '')
-  if (!installUrl) fail(`mcphub/.env must set INSTALL_BASE_URL=${workerUrl} for the public deployment`)
-  if (installUrl !== workerUrl) {
-    fail(`INSTALL_BASE_URL in mcphub/.env (${installUrl}) != WORKER_PUBLIC_URL (${workerUrl})\nOAuth issuer metadata would be inconsistent — set both to the Worker origin.`)
-  }
-  // Saved settings override env vars inside MCPHub — warn loudly on conflict.
+  // INSTALL_BASE_URL no longer needs to be configured anywhere: the launcher
+  // injects the Worker origin into MCPHub's environment at spawn time. The
+  // one remaining override that can still beat it lives in the settings file
+  // — warn loudly on conflict.
   try {
     const baseUrl = ((JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8')).systemConfig || {}).install || {}).baseUrl
     if (baseUrl && baseUrl.replace(/\/+$/, '') !== workerUrl) {
@@ -548,7 +555,7 @@ async function main() {
   try {
     groups = (JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8')).groups || []).map((g) => g.name).filter(Boolean)
   } catch { /* no settings yet — print the generic form */ }
-  const { child, env, logFile } = startMcphub()
+  const { child, env, logFile } = startMcphub(workerUrl)
   console.log('  waiting for MCPHub to become healthy…')
   await waitForLocalHealth(env.MCPHUB_HOST, env.PORT, child, logFile)
 

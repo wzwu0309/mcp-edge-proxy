@@ -84,12 +84,9 @@ ADMIN_SECRET=<与 Worker 后台相同的密钥串>
 # PROXY=http://127.0.0.1:7897   # 本机直连 workers.dev 不通时填
 ```
 
-同时在 `mcphub/.env` 里把 `INSTALL_BASE_URL` 设为**同一个 Worker 地址**
-（MCPHub 的 OAuth metadata 必须对外广告 Worker origin，而不是 tunnel 地址）：
-
-```bash
-INSTALL_BASE_URL=https://mcphub.<subdomain>.workers.dev
-```
+`INSTALL_BASE_URL` 无需配置：启动器会把 `WORKER_PUBLIC_URL` 注入 MCPHub 的
+进程环境，OAuth metadata 因此对外广告稳定的 Worker origin 而不是隧道地址。
+仅在脱离 `start.mjs` 单独运行 MCPHub 时才需要手工设置。
 
 ## 验证
 
@@ -122,7 +119,7 @@ curl "$WORKER_PUBLIC_URL/.well-known/oauth-protected-resource/mcp/notes-readonly
 | PUT 返回 `forbidden`(403) | Worker 密钥与 `cloudflare/worker/.env` 不一致 |
 | `ADMIN_SECRET is not configured`(500) | Worker 后台还没添加 `ADMIN_SECRET` secret |
 | 本机访问不了 Worker URL | 网络封 `*.workers.dev` —— 在 `cloudflare/worker/.env` 设 `PROXY=`(外部 MCP 客户端不受影响) |
-| OAuth metadata 里 issuer 是 localhost 或 tunnel 地址 | `mcphub/.env` 的 `INSTALL_BASE_URL` 没设成 Worker 地址，或 settings 文件里 `systemConfig.install.baseUrl` 覆盖冲突 |
+| OAuth metadata 里 issuer 是 localhost 或 tunnel 地址 | settings 文件里 `systemConfig.install.baseUrl` 覆盖了启动器注入的值（删除该字段）；或 MCPHub 脱离了 `start.mjs` 单独运行且没设 `INSTALL_BASE_URL` |
 
 ## 安全说明
 

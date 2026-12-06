@@ -47,7 +47,7 @@ npm ci --prefix mcphub
 node start.mjs
 ```
 
-首次运行会自动种子化配置、生成管理员密码，然后告诉你还需要填什么——把 `WORKER_PUBLIC_URL` 和 `ADMIN_SECRET` 填进 `cloudflare/worker/.env`、把 `INSTALL_BASE_URL` 填进 `mcphub/.env`，再跑一次即可。启动成功后会打印 connector 速查表：
+首次运行会自动种子化配置、生成管理员密码，然后告诉你还需要填什么——把 `WORKER_PUBLIC_URL` 和 `ADMIN_SECRET` 填进 `cloudflare/worker/.env`，再跑一次即可（`INSTALL_BASE_URL` 无需配置——启动器会把 `WORKER_PUBLIC_URL` 作为唯一事实源自动注入 MCPHub）。启动成功后会打印 connector 速查表：
 
 ```text
 === ChatGPT connector cheat sheet ===

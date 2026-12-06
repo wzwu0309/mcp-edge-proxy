@@ -86,13 +86,10 @@ ADMIN_SECRET=<the same string as the Worker's secret>
 # PROXY=http://127.0.0.1:7897   # if this machine cannot reach *.workers.dev directly
 ```
 
-Also set `INSTALL_BASE_URL` in `mcphub/.env` to the **same Worker origin**
-(MCPHub's OAuth metadata must advertise the Worker origin, never the
-rotating tunnel URL):
-
-```bash
-INSTALL_BASE_URL=https://mcphub.<subdomain>.workers.dev
-```
+`INSTALL_BASE_URL` does not need configuring: the launcher injects
+`WORKER_PUBLIC_URL` into MCPHub's process environment, so its OAuth metadata
+advertises the stable Worker origin rather than the rotating tunnel URL.
+Only set it manually when running MCPHub outside `start.mjs`.
 
 ## Verify
 

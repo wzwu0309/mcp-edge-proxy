@@ -64,6 +64,8 @@ mcpServers（怎么连 upstream、用什么凭据）
   INSTALL_BASE_URL=https://hub.example.com
   ```
 
+  （只有这种脱离 `start.mjs` 的手工拓扑才需要手配——quick tunnel 路径下启动器会把 `WORKER_PUBLIC_URL` 自动注入 MCPHub 进程环境。）
+
   Named Tunnel 直连本机 MCPHub，可**省去 Worker 反代与 `/_upstream` 注册**整层。
 - 无论哪条路径，都建议给 MCPHub 一个**独占 origin**：MCPHub 倾向独占根 OAuth 命名空间（`/oauth/*`、`/.well-known/*` 挂在根路径），不建议在共享域名下做 `/hub` 路径改写。
 
