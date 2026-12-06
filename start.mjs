@@ -52,7 +52,9 @@ function parseEnvFile(file) {
   const out = new Map()
   let data
   try {
-    data = fs.readFileSync(file, 'utf8')
+    // Windows Notepad saves UTF-8 with a BOM; Node keeps U+FEFF in the string,
+    // which would silently corrupt the first key in the file.
+    data = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
   } catch {
     return out
   }
@@ -378,7 +380,21 @@ function resolveCloudflared(configured) {
   if (configured) {
     if (configured.includes('/') || configured.includes('\\')) {
       if (fs.existsSync(configured)) return configured
-      fail(`cloudflared not found at configured path: ${configured}`)
+      // Windows Explorer hides extensions by default, so a configured path
+      // often misses the real `.exe` suffix — self-heal before complaining.
+      if (!configured.toLowerCase().endsWith('.exe') && fs.existsSync(`${configured}.exe`)) {
+        console.log(`  note: '${configured}' not found, using '${configured}.exe' instead`)
+        return `${configured}.exe`
+      }
+      // The GitHub release asset ships as cloudflared-windows-<arch>.exe —
+      // point it out if an obvious sibling exists in the same directory.
+      let hint = ''
+      try {
+        const dir = path.dirname(configured)
+        const siblings = fs.readdirSync(dir).filter((f) => /^cloudflared/i.test(f))
+        if (siblings.length) hint = `\n  note: the directory does contain: ${siblings.join(', ')} — update CLOUDFLARED to match the actual filename`
+      } catch { /* directory itself may not exist */ }
+      fail(`cloudflared not found at configured path: ${configured}${hint}\n  check: file extension hidden by Explorer? encoding of the .env file (save as plain UTF-8)?`)
     }
     candidates.push(configured)
   }
