@@ -227,10 +227,14 @@ function startMcphub(publicUrl) {
   const logFile = path.join(LOG_DIR, 'mcphub.log')
   fs.writeFileSync(logFile, '')
   const fd = fs.openSync(logFile, 'a')
+  // detached on every platform, Windows included: libuv assigns every
+  // non-detached Windows child to an internal Job Object with
+  // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, so the kernel terminates it the
+  // instant this launcher exits.
   const child = spawn(process.execPath, [cli], {
     env,
     cwd: MCPHUB_DIR,
-    detached: !isWin,
+    detached: true,
     windowsHide: true,
     stdio: ['ignore', fd, fd],
   })
@@ -444,8 +448,11 @@ async function startTunnel(cloudflared) {
     await sleep(1000)
     fs.writeFileSync(logFile, '')
     const fd = fs.openSync(logFile, 'a')
+    // detached everywhere: without UV_PROCESS_DETACHED, libuv puts the child in
+    // a KILL_ON_JOB_CLOSE Job Object on Windows and kills the tunnel as soon as
+    // this launcher exits.
     const child = spawn(cloudflared, ['tunnel', '--url', `http://127.0.0.1:${PORT}`, '--protocol', 'http2', '--no-autoupdate'], {
-      detached: !isWin,
+      detached: true,
       windowsHide: true,
       stdio: ['ignore', fd, fd],
     })
