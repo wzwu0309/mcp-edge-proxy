@@ -2,9 +2,10 @@
 // Public MCPHub edge launcher: first-run init -> quick tunnel -> Worker
 // registration -> MCPHub (detached). Cross-platform (macOS / Linux / Windows).
 //
-//   node start.mjs           public exposure path (tunnel + Worker + MCPHub)
-//   node start.mjs --local   plain local MCPHub only, no Cloudflare exposure
-//   node start.mjs --stop    stop launcher + MCPHub + tunnel for this port
+//   node start.mjs                  public exposure (auto-selects mac/win profile)
+//   node start.mjs --local          plain local MCPHub only, no Cloudflare exposure
+//   node start.mjs --profile win    explicitly apply mcphub/config/mcp_settings.win.json
+//   node start.mjs --stop           stop launcher + MCPHub + tunnel for this port
 //
 // Synchronous start-or-fail semantics: the command returns only after MCPHub
 // is confirmed healthy (and, in public mode, after probing the public chain
@@ -22,13 +23,24 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { applyPatches } from './mcphub/patches/apply-patches.mjs'
+import { syncProfileSettings } from './mcphub/patches/sync-profile.mjs'
 
 const isWin = process.platform === 'win32'
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
 process.chdir(ROOT)
 
+function parseProfileArg(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--profile' && argv[i + 1]) return argv[i + 1]
+    if (argv[i].startsWith('--profile=')) return argv[i].split('=')[1]
+  }
+  return undefined
+}
+
 const LOCAL_ONLY = process.argv.includes('--local')
 const STOP = process.argv.includes('--stop')
+const PROFILE_ARG = parseProfileArg(process.argv.slice(2))
 const PORT = process.env.PORT || '39100'
 const MCPHUB_DIR = path.join(ROOT, 'mcphub')
 const MCPHUB_ENV = path.join(MCPHUB_DIR, '.env')
@@ -186,10 +198,19 @@ function initEnv() {
 // with node — no platform-specific npm shims involved.
 // ---------------------------------------------------------------------------
 
-function ensureSettingsSeeded() {
-  fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true })
-  if (!fs.existsSync(SETTINGS_PATH)) {
-    fs.copyFileSync(path.join(MCPHUB_DIR, 'config', 'mcp_settings.example.json'), SETTINGS_PATH)
+let profileSyncedOnce = false
+function ensureProfileSynced() {
+  if (profileSyncedOnce) return
+  try {
+    syncProfileSettings({
+      rootDir: ROOT,
+      settingsPath: SETTINGS_PATH,
+      envFilePath: MCPHUB_ENV,
+      profile: PROFILE_ARG,
+    })
+    profileSyncedOnce = true
+  } catch (err) {
+    fail(err instanceof Error ? err.message : String(err))
   }
 }
 
@@ -198,12 +219,20 @@ function startMcphub(publicUrl) {
   if (!fs.existsSync(cli)) {
     fail('MCPHub is not installed. Run: npm ci --prefix mcphub --registry=https://registry.npmmirror.com (from the repository root)')
   }
+  try {
+    applyPatches({ mcphubDir: MCPHUB_DIR })
+  } catch (err) {
+    fail(err instanceof Error ? err.message : String(err))
+  }
   if (!isWin) process.umask(0o077)
 
   const fileEnv = parseEnvFile(MCPHUB_ENV)
   const env = { ...process.env, ...Object.fromEntries(fileEnv) }
   env.PORT = env.PORT || PORT
   env.MCPHUB_HOST = env.MCPHUB_HOST || '127.0.0.1'
+  // cloudflared connects from 127.0.0.1 and forwards X-Forwarded-For; trusting
+  // loopback satisfies express-rate-limit without trusting arbitrary clients.
+  env.TRUST_PROXY = env.TRUST_PROXY || 'loopback'
   if (publicUrl) {
     // Single source of truth: the Worker origin is injected into MCPHub's
     // environment, and dotenv never overrides an already-set variable, so a
@@ -219,7 +248,7 @@ function startMcphub(publicUrl) {
   }
   if (!env.MCPHUB_SETTING_PATH) {
     env.MCPHUB_SETTING_PATH = SETTINGS_PATH
-    ensureSettingsSeeded()
+    ensureProfileSynced()
   }
 
   console.log(`Starting MCPHub on ${env.MCPHUB_HOST}:${env.PORT}\nSettings: ${env.MCPHUB_SETTING_PATH}`)
@@ -555,9 +584,11 @@ async function main() {
 
   // Group names are read from the live settings when available; the password
   // VALUE is never printed (stdout often ends up in log files) — only the
-  // command to view it. Seed the settings file first so even a first run
+  // command to view it. Sync the platform profile first so even a first run
   // prints real group names.
-  ensureSettingsSeeded()
+  if (!process.env.MCPHUB_SETTING_PATH && !parseEnvFile(MCPHUB_ENV).get('MCPHUB_SETTING_PATH')) {
+    ensureProfileSynced()
+  }
   let groups = []
   try {
     groups = (JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8')).groups || []).map((g) => g.name).filter(Boolean)
@@ -567,7 +598,7 @@ async function main() {
   await waitForLocalHealth(env.MCPHUB_HOST, env.PORT, child, logFile)
 
   console.log('')
-  console.log('  === READY — ChatGPT connector cheat sheet ===')
+  console.log('  === READY — MCP connector URLs ===')
   if (groups.length) {
     for (const g of groups) console.log(`  connector URL: ${workerUrl}/mcp/${g}`)
   } else {

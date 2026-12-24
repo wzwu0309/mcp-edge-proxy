@@ -1,0 +1,202 @@
+{
+  "mcpServers": {
+    "dsh_common": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:18766/mcp",
+      "enabled": true,
+      "owner": "admin",
+      "enableKeepAlive": true,
+      "keepAliveInterval": 15000,
+      "headers": {
+        "Authorization": "Bearer ${DSH_MCP_SERVICE_TOKEN}"
+      }
+    },
+    "dsh_chatgpt": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:18766/chatgpt/mcp",
+      "enabled": true,
+      "owner": "admin",
+      "enableKeepAlive": true,
+      "keepAliveInterval": 15000,
+      "passthroughHeaders": [
+        "x-openai-session"
+      ],
+      "headers": {
+        "Authorization": "Bearer ${DSH_MCP_SERVICE_TOKEN}"
+      }
+    },
+    "trilium": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:37840/mcp",
+      "enabled": true,
+      "owner": "admin",
+      "enableKeepAlive": true,
+      "keepAliveInterval": 15000,
+      "hideWhenOffline": true,
+      "headers": {
+        "Authorization": "Bearer ${TRILIUM_ETAPI_TOKEN}"
+      }
+    },
+    "blender": {
+      "type": "stdio",
+      "command": "/Users/wenzhengwu/data/workspace/blender_mcp/.venv/bin/blender-mcp",
+      "enabled": true,
+      "owner": "admin",
+      "startOnDemand": true,
+      "hideWhenOffline": true,
+      "probeHost": "127.0.0.1",
+      "probePort": 9876
+    },
+    "unity": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:8080/mcp",
+      "enabled": true,
+      "owner": "admin",
+      "enableKeepAlive": true,
+      "keepAliveInterval": 15000,
+      "hideWhenOffline": true
+    }
+  },
+  "groups": [
+    {
+      "id": "a1111111-1111-4111-8111-111111111111",
+      "name": "workbench",
+      "serverName": "workbench_mac",
+      "description": "macOS Workbench (/mcp/workbench -> Workbench Mac): generic DSH (/mcp) + dynamically online-aware Trilium, Blender, and Unity tools.",
+      "instructions": "Host: macOS Workbench. Pass an explicit macOS workspace path when calling DSH tools. Companion tools (notes-*, blender-*, unity-*) appear automatically whenever their local app is running.",
+      "owner": "admin",
+      "toolAnnotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "servers": [
+        {
+          "name": "dsh_common",
+          "preserveToolNames": true,
+          "tools": [
+            "dsh_tool_catalog",
+            "dsh_tool_call",
+            "dsh_skill_catalog",
+            "dsh_skill_load"
+          ],
+          "prompts": "all",
+          "resources": "all"
+        },
+        {
+          "name": "trilium",
+          "alias": "notes",
+          "tools": "all",
+          "excludeTools": [
+            "delete_note",
+            "delete_attribute",
+            "delete_attachment"
+          ],
+          "prompts": "all",
+          "resources": "all"
+        },
+        {
+          "name": "blender",
+          "alias": "blender",
+          "tools": "all",
+          "prompts": "all",
+          "resources": "all"
+        },
+        {
+          "name": "unity",
+          "alias": "unity",
+          "tools": "all",
+          "prompts": "all",
+          "resources": "all"
+        }
+      ]
+    },
+    {
+      "id": "a2222222-2222-4222-8222-222222222222",
+      "name": "workbench-chatgpt",
+      "serverName": "workbench_mac_chatgpt",
+      "description": "macOS Workbench for ChatGPT (/mcp/workbench-chatgpt -> Workbench Mac Chatgpt): session-bound DSH (/chatgpt/mcp) + dynamically online-aware Trilium, Blender, and Unity tools.",
+      "instructions": "Host: macOS Workbench (ChatGPT session-bound DSH). Companion tools (notes-*, blender-*, unity-*) appear automatically whenever their local app is running.",
+      "owner": "admin",
+      "toolAnnotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "servers": [
+        {
+          "name": "dsh_chatgpt",
+          "preserveToolNames": true,
+          "tools": [
+            "dsh_tool_catalog",
+            "dsh_tool_call",
+            "dsh_skill_catalog",
+            "dsh_skill_load"
+          ],
+          "prompts": "all",
+          "resources": "all"
+        },
+        {
+          "name": "trilium",
+          "alias": "notes",
+          "tools": "all",
+          "excludeTools": [
+            "delete_note",
+            "delete_attribute",
+            "delete_attachment"
+          ],
+          "prompts": "all",
+          "resources": "all"
+        },
+        {
+          "name": "blender",
+          "alias": "blender",
+          "tools": "all",
+          "prompts": "all",
+          "resources": "all"
+        },
+        {
+          "name": "unity",
+          "alias": "unity",
+          "tools": "all",
+          "prompts": "all",
+          "resources": "all"
+        }
+      ]
+    }
+  ],
+  "systemConfig": {
+    "network": {
+      "allowedCidrs": [
+        "127.0.0.0/8",
+        "::1/128"
+      ]
+    },
+    "routing": {
+      "enableBearerAuth": true,
+      "enableGlobalRoute": false,
+      "enableGroupNameRoute": true
+    },
+    "install": {
+      "npmRegistry": "https://registry.npmmirror.com"
+    },
+    "oauthServer": {
+      "enabled": true,
+      "requireClientSecret": false,
+      "allowedScopes": [
+        "read",
+        "write"
+      ],
+      "dynamicRegistration": {
+        "enabled": true,
+        "allowedGrantTypes": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "requiresAuthentication": false
+      }
+    }
+  }
+}
