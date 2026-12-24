@@ -21,11 +21,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const PATCH_MARKER = '/* mcp-edge-proxy:tool-annotations-v4 */'
+export const PATCH_MARKER = '/* mcp-edge-proxy:tool-annotations-v5 */'
 const LEGACY_MARKERS = [
   '/* mcp-edge-proxy:tool-annotations-v1 */',
   '/* mcp-edge-proxy:tool-annotations-v2 */',
   '/* mcp-edge-proxy:tool-annotations-v3 */',
+  '/* mcp-edge-proxy:tool-annotations-v4 */',
 ]
 export const EXPECTED_MCPHUB_VERSION = '1.3.2'
 
@@ -413,6 +414,7 @@ const PATCH_SPECS = [
     },
     upgradeLegacy(src, label) {
       let next = replaceAnyMarker(src, label)
+      if (next.includes('isServerOnlineForListing')) return next
       next = replaceExactOnce(
         next,
         label,
@@ -543,6 +545,7 @@ const PATCH_SPECS = [
     },
     upgradeLegacy(src, label) {
       let next = replaceAnyMarker(src, label)
+      if (next.includes('ensureProbePortWatcher')) return next
       next = replaceExactOnce(
         next,
         label,
@@ -597,14 +600,14 @@ const PATCH_SPECS = [
   },
   {
     relPath: 'dist/services/keepAliveService.js',
-    postVerify: ['maxCeiling', 'options.onDisconnected?.(serverInfo)'],
+    postVerify: ['maxCeiling', 'checkTcpPortOnline(', 'options.onDisconnected?.(serverInfo)'],
     transform(src, label) {
       let next = replaceExactOnce(
         src,
         label,
-        'mark keepAliveService patch',
+        'import checkTcpPortOnline and mark keepAliveService patch',
         `import { logger } from '../utils/logger.js';`,
-        `import { logger } from '../utils/logger.js';\n${PATCH_MARKER}`
+        `import { logger } from '../utils/logger.js';\nimport { checkTcpPortOnline } from '../utils/toolConfig.js';\n${PATCH_MARKER}`
       )
       next = replaceExactOnce(
         next,
@@ -619,6 +622,30 @@ const PATCH_SPECS = [
             ? Math.max(5000, Math.min(300000, serverConfig.keepAliveInterval || 15000))
             : 300000;
         const ceiling = Math.min(maxCeiling, 10000 * 2 ** Math.min(recovery.attempts, 5));`
+      )
+      next = replaceExactOnce(
+        next,
+        label,
+        'silently pre-probe TCP port before full HTTP reconnect when hideWhenOffline is enabled',
+        `            try {
+                await options.reconnectServer(serverInfo.name);
+            }`,
+        `            if (serverConfig?.hideWhenOffline === true && typeof serverConfig?.url === 'string') {
+                try {
+                    const parsedUrl = new URL(serverConfig.url);
+                    const urlPort = Number(parsedUrl.port) || (parsedUrl.protocol === 'https:' ? 443 : 80);
+                    if (!(await checkTcpPortOnline(parsedUrl.hostname, urlPort, 0))) {
+                        await setupClientKeepAlive(serverInfo, serverConfig, options);
+                        return;
+                    }
+                }
+                catch {
+                    // Fall through to full reconnectServer for non-standard URLs
+                }
+            }
+            try {
+                await options.reconnectServer(serverInfo.name);
+            }`
       )
       next = replaceExactOnce(
         next,
@@ -638,7 +665,44 @@ const PATCH_SPECS = [
       return next
     },
     upgradeLegacy(src, label) {
-      return this.transform(src, label)
+      if (!LEGACY_MARKERS.some((m) => src.includes(m))) {
+        return this.transform(src, label)
+      }
+      let next = replaceAnyMarker(src, label)
+      if (!next.includes('checkTcpPortOnline')) {
+        next = replaceExactOnce(
+          next,
+          label,
+          'import checkTcpPortOnline',
+          `import { logger } from '../utils/logger.js';`,
+          `import { logger } from '../utils/logger.js';\nimport { checkTcpPortOnline } from '../utils/toolConfig.js';`
+        )
+        next = replaceExactOnce(
+          next,
+          label,
+          'silently pre-probe TCP port before full HTTP reconnect',
+          `            try {
+                await options.reconnectServer(serverInfo.name);
+            }`,
+          `            if (serverConfig?.hideWhenOffline === true && typeof serverConfig?.url === 'string') {
+                try {
+                    const parsedUrl = new URL(serverConfig.url);
+                    const urlPort = Number(parsedUrl.port) || (parsedUrl.protocol === 'https:' ? 443 : 80);
+                    if (!(await checkTcpPortOnline(parsedUrl.hostname, urlPort, 0))) {
+                        await setupClientKeepAlive(serverInfo, serverConfig, options);
+                        return;
+                    }
+                }
+                catch {
+                    // Fall through to full reconnectServer for non-standard URLs
+                }
+            }
+            try {
+                await options.reconnectServer(serverInfo.name);
+            }`
+        )
+      }
+      return next
     },
   },
   {
@@ -714,6 +778,7 @@ const PATCH_SPECS = [
     },
     upgradeLegacy(src, label) {
       let next = replaceAnyMarker(src, label)
+      if (next.includes('isServerOnlineForListing')) return next
       next = replaceExactOnce(
         next,
         label,
@@ -822,6 +887,7 @@ const toolAnnotationsSchema = z
     },
     upgradeLegacy(src, label) {
       let next = replaceAnyMarker(src, label)
+      if (next.includes('hideWhenOffline: z.boolean()')) return next
       next = replaceExactOnce(
         next,
         label,
