@@ -21,6 +21,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applyPatches } from './mcphub/patches/apply-patches.mjs'
@@ -233,6 +234,13 @@ function startMcphub(publicUrl) {
   // cloudflared connects from 127.0.0.1 and forwards X-Forwarded-For; trusting
   // loopback satisfies express-rate-limit without trusting arbitrary clients.
   env.TRUST_PROXY = env.TRUST_PROXY || 'loopback'
+  // Ensure loopback upstreams (127.0.0.1 / localhost) always bypass HTTP_PROXY.
+  const existingNoProxy = (env.no_proxy || env.NO_PROXY || '').split(',').map((s) => s.trim()).filter(Boolean)
+  for (const host of ['127.0.0.1', 'localhost', '::1']) {
+    if (!existingNoProxy.includes(host)) existingNoProxy.push(host)
+  }
+  env.NO_PROXY = existingNoProxy.join(',')
+  if (env.no_proxy !== undefined) env.no_proxy = env.NO_PROXY
   if (publicUrl) {
     // Single source of truth: the Worker origin is injected into MCPHub's
     // environment, and dotenv never overrides an already-set variable, so a
@@ -377,18 +385,63 @@ function killPreviousLauncher() {
   }
 }
 
-function freePortFromMcphub() {
+function isLocalPortListening(host, port) {
+  return new Promise((resolve) => {
+    const sock = net.createConnection({ host, port: Number(port) })
+    sock.setTimeout(600)
+    sock.once('connect', () => { sock.destroy(); resolve(true) })
+    sock.once('timeout', () => { sock.destroy(); resolve(false) })
+    sock.once('error', () => { sock.destroy(); resolve(false) })
+  })
+}
+
+async function waitUntilPortFreed(port, killedPids) {
+  for (let i = 0; i < 20; i++) {
+    if (!(await isLocalPortListening('127.0.0.1', port))) return
+    await sleep(200)
+  }
+  const pidHint = killedPids.length ? ` (pid ${killedPids.join(', ')})` : ''
+  fail(
+    `port ${port} is still listening on 127.0.0.1 after attempting to stop previous MCPHub${pidHint}` +
+      (isWin ? ' — if it was started as Administrator, run PowerShell as Administrator or stop that PID manually' : '')
+  )
+}
+
+async function freePortFromMcphub() {
+  const killedPids = []
   if (isWin) {
     const ps1 = [
       `$conns = Get-NetTCPConnection -LocalPort $env:TARGET_PORT -State Listen -ErrorAction SilentlyContinue`,
       `foreach ($c in $conns) {`,
       `  $procId = $c.OwningProcess`,
+      `  if (-not $procId -or $procId -eq $PID) { continue }`,
       `  $cl = (Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue).CommandLine`,
-      `  if ($cl -match 'mcphub') { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }`,
+      `  $pn = (Get-Process -Id $procId -ErrorAction SilentlyContinue).ProcessName`,
+      `  if ($cl -match 'mcphub|cli\\.js' -or (-not $cl -and $pn -eq 'node')) {`,
+      `    Write-Output "killed:$procId"`,
+      `    & taskkill.exe /F /T /PID $procId *> $null`,
+      `  } else {`,
+      `    Write-Output ("other:" + $procId + ":" + $pn + ":" + $cl)`,
+      `  }`,
       `}`,
-    ].join('; ')
-    spawnSync('powershell', ['-NoProfile', '-Command', ps1],
-      { env: { ...process.env, TARGET_PORT: String(PORT) }, stdio: 'ignore' })
+    ].join('\n')
+    const r = spawnSync('powershell', ['-NoProfile', '-Command', ps1],
+      { env: { ...process.env, TARGET_PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' })
+    const seen = new Set()
+    for (const line of (r.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+      if (line.startsWith('killed:')) {
+        const pid = line.slice('killed:'.length)
+        if (!seen.has(pid)) {
+          seen.add(pid)
+          killedPids.push(pid)
+          console.log(`  replacing previous MCPHub (pid ${pid})`)
+        }
+      } else if (line.startsWith('other:')) {
+        const [, holderPid, holderName, ...rest] = line.split(':')
+        fail(`port ${PORT} is held by a non-MCPHub process (pid ${holderPid} ${holderName}: ${rest.join(':').slice(0, 120)}) — refusing to kill it; free the port yourself or set PORT`)
+      }
+    }
+    await waitUntilPortFreed(PORT, killedPids)
     return
   }
   const r = spawnSync('lsof', ['-tiTCP:' + PORT, '-sTCP:LISTEN'], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
@@ -400,12 +453,14 @@ function freePortFromMcphub() {
     if (/mcphub/i.test(cmd)) {
       try {
         process.kill(pid)
+        killedPids.push(String(pid))
         console.log(`  replacing previous MCPHub (pid ${pid})`)
       } catch { /* already gone */ }
     } else if (cmd) {
       fail(`port ${PORT} is held by a non-MCPHub process (pid ${pid}: ${cmd.slice(0, 120)}) — refusing to kill it; free the port yourself or set PORT`)
     }
   }
+  await waitUntilPortFreed(PORT, killedPids)
 }
 
 async function replacePreviousInstance() {
@@ -416,7 +471,7 @@ async function replacePreviousInstance() {
     // port yet — give it a beat to surface before scanning listeners.
     await sleep(800)
   }
-  freePortFromMcphub()
+  await freePortFromMcphub()
   fs.writeFileSync(PID_FILE, String(process.pid))
 }
 
