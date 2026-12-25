@@ -28,7 +28,7 @@
     "trilium": {
       "type": "streamable-http",
       "url": "http://127.0.0.1:37840/mcp",
-      "enabled": true,
+      "enabled": false,
       "owner": "admin",
       "enableKeepAlive": true,
       "keepAliveInterval": 15000,

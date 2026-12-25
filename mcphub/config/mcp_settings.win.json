@@ -26,13 +26,27 @@
       }
     },
     "ugc-mcp": {
-      "type": "streamable-http",
-      "url": "http://127.0.0.1:12463/mcp",
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "F:\\common_workspace\\ugc-mcp\\dist\\index.js",
+        "--mode",
+        "proxy"
+      ],
+      "env": {
+        "UGC_EDITOR_MCP_URL": "http://127.0.0.1:12463/mcp",
+        "UGC_MCPHUB_SETTINGS_PATH": "F:\\common_workspace\\mcp-edge-proxy\\mcphub\\data\\mcp_settings.json",
+        "UGC_PROXY_MAX_TIMEOUT_MS": "30000"
+      },
       "enabled": true,
       "owner": "admin",
-      "enableKeepAlive": true,
-      "keepAliveInterval": 15000,
-      "hideWhenOffline": true
+      "visibility": "private"
+    },
+    "oasis": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:12463/mcp",
+      "enabled": false,
+      "owner": "admin"
     }
   },
   "groups": [
@@ -40,8 +54,8 @@
       "id": "b1111111-1111-4111-8111-111111111111",
       "name": "workbench",
       "serverName": "workbench_win",
-      "description": "Windows Workbench (/mcp/workbench -> Workbench Win): generic DSH (/mcp) + dynamically online-aware ugc-mcp (绿洲启元编辑器) tools.",
-      "instructions": "Host: Windows Workbench. Pass an explicit Windows workspace path when calling DSH tools. UGCEditor tools (ue_*, ugc_pie_*, *_toolset) appear automatically whenever 绿洲启元编辑器 is running.",
+      "description": "Windows Workbench (/mcp/workbench -> Workbench Win): generic DSH (/mcp) + ugc-mcp (绿洲启元编辑器) smart proxy.",
+      "instructions": "Host: Windows Workbench. Pass an explicit Windows workspace path when calling DSH tools.",
       "owner": "admin",
       "toolAnnotations": {
         "readOnlyHint": true,
@@ -75,8 +89,8 @@
       "id": "b2222222-2222-4222-8222-222222222222",
       "name": "workbench-chatgpt",
       "serverName": "workbench_win_chatgpt",
-      "description": "Windows Workbench for ChatGPT (/mcp/workbench-chatgpt -> Workbench Win Chatgpt): session-bound DSH (/chatgpt/mcp) + dynamically online-aware ugc-mcp (绿洲启元编辑器) tools.",
-      "instructions": "Host: Windows Workbench (ChatGPT session-bound DSH). UGCEditor tools (ue_*, ugc_pie_*, *_toolset) appear automatically whenever 绿洲启元编辑器 is running.",
+      "description": "Windows Workbench for ChatGPT (/mcp/workbench-chatgpt -> Workbench Win Chatgpt): session-bound DSH (/chatgpt/mcp) + ugc-mcp (绿洲启元编辑器) smart proxy.",
+      "instructions": "Host: Windows Workbench (ChatGPT session-bound DSH).",
       "owner": "admin",
       "toolAnnotations": {
         "readOnlyHint": true,

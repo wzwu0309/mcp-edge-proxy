@@ -3,7 +3,7 @@
 //
 // Keeps two declarative, Git-tracked platform profiles:
 //   - mcphub/config/mcp_settings.mac.json  (macOS: DSH + Trilium + Blender + Unity)
-//   - mcphub/config/mcp_settings.win.json  (Windows: DSH + ugc-mcp)
+//   - mcphub/config/mcp_settings.win.json  (Windows: DSH + ugc-mcp stdio proxy + oasis)
 //
 // Both profiles expose the EXACT SAME external routes (`/mcp/workbench` and
 // `/mcp/workbench-chatgpt`), differentiated only by each device's subdomain.
@@ -14,9 +14,7 @@
 //   - Applies `mcpServers`, `groups`, and `systemConfig` from the selected
 //     profile into `mcphub/data/mcp_settings.json`
 //   - Preserves all runtime state in `mcphub/data/mcp_settings.json` (`users`,
-//     `oauthClients`, `oauthTokens`, `bearerKeys`), server UUID `id`s, and any
-//     pre-existing custom port/headers on legacy `common_dsh`/`dsh`/`ugc`
-//     entries when the corresponding `.env` variable is not set.
+//     `oauthClients`, `oauthTokens`, `bearerKeys`) and existing server/group UUIDs.
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -27,9 +25,10 @@ const THIS_DIR = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_ROOT = path.resolve(THIS_DIR, '..', '..')
 
 const LEGACY_SERVER_ALIASES = {
-  dsh_common: ['dsh_common', 'common_dsh'],
-  dsh_chatgpt: ['dsh_chatgpt', 'dsh', 'common_dsh'],
-  'ugc-mcp': ['ugc-mcp', 'ugc', 'ue', 'ugceditor'],
+  dsh_common: ['dsh_common', 'common-web-local-runtime', 'common_dsh'],
+  dsh_chatgpt: ['dsh_chatgpt', 'chatgpt-web-local-runtime', 'dsh'],
+  'ugc-mcp': ['ugc-mcp', 'ugc'],
+  oasis: ['oasis'],
 }
 
 function parseSimpleEnv(filePath) {
@@ -68,13 +67,6 @@ export function resolveProfileName({ profile, envMap } = {}) {
   throw new Error(
     `[mcphub-profile] Unknown profile "${raw}" (expected "mac" or "win")`
   )
-}
-
-function hasUnsetEnvPlaceholder(str, envMap) {
-  if (typeof str !== 'string') return false
-  const matches = [...str.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)]
-  if (matches.length === 0) return false
-  return matches.some(([, varName]) => !process.env[varName] && !envMap.get(varName))
 }
 
 export function syncProfileSettings({
@@ -122,66 +114,39 @@ export function syncProfileSettings({
     const matchedKey = candidates.find((k) => existingServers[k])
     const prev = matchedKey ? existingServers[matchedKey] : undefined
 
-    let serverId =
+    const serverId =
       prev && typeof prev.id === 'string' && !usedIds.has(prev.id)
         ? prev.id
         : crypto.randomUUID()
     usedIds.add(serverId)
 
-    const merged = {
+    nextServers[serverKey] = {
       ...structuredClone(templateServer),
       id: serverId,
     }
-
-    // Preserve pre-existing literal headers (e.g. from Dashboard edits on a
-    // machine where mcphub/.env hasn't populated the ${ENV_VAR} yet)
-    if (prev?.headers && merged.headers) {
-      const nextHeaders = { ...merged.headers }
-      for (const [hKey, hVal] of Object.entries(nextHeaders)) {
-        if (hasUnsetEnvPlaceholder(hVal, envMap) && prev.headers[hKey]) {
-          nextHeaders[hKey] = prev.headers[hKey]
-        }
-      }
-      merged.headers = nextHeaders
-    } else if (prev?.headers && !merged.headers) {
-      merged.headers = structuredClone(prev.headers)
-    }
-
-    // For ugc-mcp on Windows: honor UGC_MCP_URL in .env, or preserve an
-    // existing customized URL/port from previous Windows runtime settings
-    if (serverKey === 'ugc-mcp') {
-      const envUgcUrl = process.env.UGC_MCP_URL || envMap.get('UGC_MCP_URL')
-      if (envUgcUrl) {
-        merged.url = envUgcUrl
-      } else if (
-        prev?.url &&
-        typeof prev.url === 'string' &&
-        !prev.url.includes('${')
-      ) {
-        merged.url = prev.url
-      }
-    }
-
-    nextServers[serverKey] = merged
   }
 
-  // Merge systemConfig while preserving any intentional runtime systemConfig
-  // fields that are not controlled by the profile (excluding accidental stale baseUrl)
   const existingSys = existingCfg.systemConfig || {}
   const profileSys = profileCfg.systemConfig || {}
+  const nextInstall = {
+    ...(existingSys.install || {}),
+    ...(profileSys.install || {}),
+  }
+  if (nextInstall.baseUrl === '') {
+    delete nextInstall.baseUrl
+  }
   const nextSystemConfig = {
     ...existingSys,
     ...profileSys,
     network: { ...(existingSys.network || {}), ...(profileSys.network || {}) },
     routing: { ...(existingSys.routing || {}), ...(profileSys.routing || {}) },
-    install: { ...(existingSys.install || {}), ...(profileSys.install || {}) },
+    install: nextInstall,
     oauthServer: {
       ...(existingSys.oauthServer || {}),
       ...(profileSys.oauthServer || {}),
     },
   }
 
-  // Preserve existing group UUIDs if matching group names already existed
   const existingGroups = Array.isArray(existingCfg.groups) ? existingCfg.groups : []
   const nextGroups = (profileCfg.groups || []).map((g) => {
     const prevGroup = existingGroups.find((eg) => eg && eg.name === g.name)
